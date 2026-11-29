@@ -73,7 +73,7 @@ The current Solver session is saved locally: draft scramble, chosen mode/colors,
 
 ## Case list
 
-Choose **Case list** in the top-bar dropdown, then choose Arrow block, FC+1, or Center and a separate 1–4 move distance. Each page contains 40 JSON entries, with a derived mirror card beside each entry (consecutive cards on narrow screens). Every pair shows the original on the left and its mirror on the right. Only one focused card creates a live orbitable/animated viewer. Visible static thumbnails are generated gradually by one shared renderer and kept in a bounded cache; offscreen cards do not allocate renderers.
+Choose **Case list** in the top-bar dropdown, then choose Arrow block, FC+1, or Center and a separate 1–4 move distance. Each page contains 20 JSON entries, with a derived mirror card beside each entry (consecutive cards on narrow screens). Every pair shows the original on the left and its mirror on the right. Only one focused card creates a live orbitable/animated viewer. Visible static thumbnails are generated gradually by one shared renderer and kept in a bounded cache; offscreen cards do not allocate renderers.
 
 `public/cases/<type>/<depth>.json` contains the precalculated entries, one object per line. Edit `name` to label recognizable patterns and reorder objects to change their display order. The UI never sorts the records. Version 3 stores the initial defined sticker `state` and a `solutions` array whose objects contain `algorithm`, a compatible `goal` index, and a normalized `hold`. Goal patterns are in the manifest. Mirrors are derived using R ↔ L′, BR ↔ BL′, and direction reversal for U/D/B/F; they are not saved separately.
 

@@ -175,7 +175,7 @@ export function preserveOrbitEdits(previous, generated, definition) {
 }
 
 async function main() {
-  const definitions = caseDefinitions(), manifest = { version: 3, pageSize: 40,
+  const definitions = caseDefinitions(), manifest = { version: 3, pageSize: 20,
     goal: "one case per regrip/mirror orbit; all noncommuting optimal completions on any compatible face/slot", modes: {} };
   for (const [mode, definition] of Object.entries(definitions)) {
     const { byDepth } = generateCases(definition);

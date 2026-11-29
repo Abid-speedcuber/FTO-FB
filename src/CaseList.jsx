@@ -14,6 +14,8 @@ import {
 } from "./model/cases.js";
 import { CaseSnapshots, CASE_CAMERA_RADIUS } from "./case-snapshots.js";
 
+const PAGE_SIZE = 20;
+
 function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onStep, onFrameChange, visible }) {
   const host = useRef(),
     viewer = useRef(),
@@ -321,7 +323,7 @@ export default function CaseList({ visible }) {
           throw new Error("Invalid case file");
         setCases(data);
         setLoadedCatalog(`${mode}:${depth}`);
-        setPage((old) => Math.min(old, Math.max(1, Math.ceil(data.length / 40))));
+        setPage((old) => Math.min(old, Math.max(1, Math.ceil(data.length / PAGE_SIZE))));
         setLoading(false);
       })
       .catch((e) => {
@@ -338,9 +340,9 @@ export default function CaseList({ visible }) {
       old.key === key && !play ? old : { key, playSignal: signal, action: play === true ? "play" : play },
     );
   };
-  const totalPages = Math.max(1, Math.ceil(cases.length / 40)),
+  const totalPages = Math.max(1, Math.ceil(cases.length / PAGE_SIZE)),
     definition = manifest?.modes[mode],
-    slice = loadedCatalog === `${mode}:${depth}` ? cases.slice((page - 1) * 40, page * 40) : [];
+    slice = loadedCatalog === `${mode}:${depth}` ? cases.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
   function changePage(next) {
     setPage(next);
     setActive({ key: "", playSignal: 0 });
@@ -418,7 +420,7 @@ export default function CaseList({ visible }) {
         </label>
         <span className="case-count">
           {!loading && cases.length
-            ? `${(page - 1) * 40 + 1}–${Math.min(page * 40, cases.length)} of ${cases.length}${definition?.mirrors ? " pairs" : ""}`
+            ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, cases.length)} of ${cases.length}${definition?.mirrors ? " pairs" : ""}`
             : ""}
         </span>
         {pagination}
@@ -432,7 +434,7 @@ export default function CaseList({ visible }) {
       {definition && (
         <div className={definition.mirrors ? "case-pairs" : "case-center-grid"}>
           {slice.map((entry, i) => {
-            const n = (page - 1) * 40 + i;
+            const n = (page - 1) * PAGE_SIZE + i;
             const card = (mirrored) => (
               <CaseCard
                 key={`${mode}:${depth}:${entry.id}:${mirrored}`}

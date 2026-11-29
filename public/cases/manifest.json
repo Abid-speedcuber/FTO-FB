@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "pageSize": 40,
+  "pageSize": 20,
   "goal": "one case per regrip/mirror orbit; all noncommuting optimal completions on any compatible face/slot",
   "modes": {
     "arrow": {
@@ -6216,5 +6216,5 @@
       "completionGoals": 12
     }
   },
-  "revision": "bf1b7e6b2684"
+  "revision": "212cee472758"
 }
