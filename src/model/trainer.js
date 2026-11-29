@@ -1,4 +1,5 @@
 import { caseDefinitions, partialTarget, partialKey, applyPartial, inverseAlgorithm, mirrorAlgorithm } from './cases.js';
+import { caseMirror, statePattern } from './case-symmetry.js';
 import { permutations, parseScramble, solved, moves, applyMove, slotKey, orbits } from './fto.js';
 import { preparePartial, solvePartial } from './search.js';
 import { builtinPatterns } from './solve-phases.js';
@@ -92,7 +93,7 @@ export function generateTrainingCase(mode, depth, entries, random = Math.random,
   if (!colors.length || colors.some((c) => !Number.isInteger(c) || c < 0 || c > 7)) throw new Error('Select a color.');
   const definition = trainingGoals(mode);
   for (let attempt = 0; attempt < 500; attempt++) {
-    let solution;
+    let solution, target = definition.target;
     if (depth === 'any') {
       const scramble = [], length = 1 + Math.floor(random() * 30);
       for (let i = 0; i < length; i++) {
@@ -102,18 +103,22 @@ export function generateTrainingCase(mode, depth, entries, random = Math.random,
       }
       solution = inverseAlgorithm(scramble);
     } else {
-      solution = parseScramble(pick(pick(entries, random).solutions, random));
-      if (definition.mirrors && random() < 0.5) solution = mirrorAlgorithm(solution);
+      const entry = pick(entries, random), alternative = pick(entry.solutions, random);
+      solution = parseScramble(typeof alternative === 'string' ? alternative : alternative.algorithm);
+      if (typeof alternative !== 'string') target = definition.goals[alternative.goal];
+      if (definition.mirrors && random() < 0.5) {
+        solution = mirrorAlgorithm(solution);
+        target = statePattern(caseMirror(definition)(partialTarget(target)));
+      }
       if (depth === 5) solution = [Math.floor(random() * 16), ...solution];
     }
-    const state = applyPartial(partialTarget(definition.target), inverseAlgorithm(solution));
+    const state = applyPartial(partialTarget(target), inverseAlgorithm(solution));
     if (depth === 'any') {
       if (definition.goals.some((goal) => partialKey(partialTarget(goal)) === partialKey(state))) continue;
     } else {
       const shorter = shortestTrainingSolution(state, mode, depth - 1);
       if (shorter) continue;
     }
-    let target;
     if (depth === 'any') {
       const planned = planTrainingSolution(mode, state, solution.length);
       solution = planned.moves; target = planned.target.first;

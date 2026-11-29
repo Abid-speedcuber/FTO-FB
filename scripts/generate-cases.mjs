@@ -10,6 +10,8 @@ import {
   inverseAlgorithm,
   algorithmText,
 } from "../src/model/cases.js";
+import { casePairKey, caseMirror, statePattern, solutionHold } from "../src/model/case-symmetry.js";
+import { formatHold } from "../src/view-notation.js";
 import { parseScramble } from "../src/model/fto.js";
 const root = new URL("../public/cases/", import.meta.url);
 export function shorterDistances(target, maxDepth = 3, goals = [target]) {
@@ -38,52 +40,6 @@ export function shorterDistances(target, maxDepth = 3, goals = [target]) {
   }
   return seen;
 }
-export function generateCases(definition, maxDepth = 4) {
-  const start = partialTarget(definition.target),
-    shorter = shorterDistances(
-      definition.target,
-      maxDepth - 1,
-      definition.goals,
-    ),
-    byDepth = {};
-  let level = [{ state: start, path: [] }];
-  for (let depth = 1; depth <= maxDepth; depth++) {
-    const next = [],
-      records = [],
-      represented = new Set();
-    for (const node of level)
-      for (const move of depth === 1
-        ? definition.firstMoves
-        : Array.from({ length: 16 }, (_, m) => m)) {
-        if (node.path.length && node.path.at(-1) >> 1 === move >> 1) continue;
-        const state = stepPartial(node.state, move),
-          key = partialKey(state);
-        if ((shorter.get(key) ?? Infinity) < depth) continue;
-        const path = [...node.path, move];
-        next.push({ state, path });
-        const sequence = path.map((m) => m.toString(16)).join("");
-        if (represented.has(sequence)) continue;
-        if (definition.mirrors) {
-          const reflected = mirrorAlgorithm(path),
-            reflectedState = applyPartial(start, reflected);
-          if ((shorter.get(partialKey(reflectedState)) ?? Infinity) < depth)
-            throw new Error(
-              "Mirror has a shorter solution: " + algorithmText(reflected),
-            );
-          represented.add(reflected.map((m) => m.toString(16)).join(""));
-        }
-        represented.add(sequence);
-        records.push({
-          id: `${depth}-${sequence}`,
-          name: "",
-          solution: algorithmText(inverseAlgorithm(path)),
-        });
-      }
-    byDepth[depth] = records;
-    level = next;
-  }
-  return { byDepth, shorter };
-}
 // Two solutions are equivalent only when connected by adjacent swaps that
 // leave the defined partial state unchanged at the point of each swap.
 export function commutingKey(state, algorithm) {
@@ -107,39 +63,6 @@ export function commutingKey(state, algorithm) {
   return [...seen].sort()[0];
 }
 
-export function groupCases(records, definition) {
-  const target = partialTarget(definition.target), lookup = new Map(), groups = [];
-  for (const record of records) {
-    for (const text of record.solutions ?? [record.solution]) {
-      let algorithm = parseScramble(text);
-      const state = applyPartial(target, inverseAlgorithm(algorithm)), key = partialKey(state);
-      let match = lookup.get(key);
-      if (!match) {
-        const group = { id: record.id, name: record.name, solutions: [], state, keys: new Set() };
-        groups.push(group);
-        match = { group, reflected: false };
-        lookup.set(key, match);
-        if (definition.mirrors) {
-          const mirror = mirrorAlgorithm(algorithm),
-            mirrorKey = partialKey(applyPartial(target, inverseAlgorithm(mirror)));
-          if (mirrorKey !== key) lookup.set(mirrorKey, { group, reflected: true });
-        }
-      }
-      const { group, reflected } = match;
-      if (!group.name && record.name) group.name = record.name;
-      if (reflected) algorithm = mirrorAlgorithm(algorithm);
-      if (partialKey(applyPartial(target, inverseAlgorithm(algorithm))) !== partialKey(group.state))
-        throw new Error("Mirrored alternative does not match its case");
-      const equivalence = commutingKey(group.state, algorithm);
-      if (!group.keys.has(equivalence)) {
-        group.keys.add(equivalence);
-        group.solutions.push(algorithmText(algorithm));
-      }
-    }
-  }
-  return groups.map(({ state, keys, ...record }) => record);
-}
-
 export function preserveCaseEdits(previous, generated) {
   const existing = new Map(
     previous.map((c, i) => [c.id, { name: c.name, index: i }]),
@@ -153,14 +76,107 @@ export function preserveCaseEdits(previous, generated) {
     .sort((a, b) => a.order - b.order)
     .map(({ order, ...c }) => c);
 }
+
+export function goalFrontiers(definition, maxDepth = 2) {
+  const layers = [], initial = definition.goals.map((goal, index) => ({ state: partialTarget(goal), path: [], goal: index }));
+  let level = initial;
+  for (let depth = 0; depth <= maxDepth; depth++) {
+    const map = new Map(), next = [];
+    for (const node of level) {
+      const key = partialKey(node.state);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push({ path: node.path, goal: node.goal });
+      if (depth === maxDepth) continue;
+      for (let move = 0; move < 16; move++) {
+        if (node.path.length && node.path.at(-1) >> 1 === move >> 1) continue;
+        next.push({ state: stepPartial(node.state, move), path: [...node.path, move], goal: node.goal });
+      }
+    }
+    layers.push(map); level = next;
+  }
+  return layers;
+}
+
+export function allOptimalSolutions(state, definition, depth, frontiers, preferred = null) {
+  const leftDepth = Math.floor(depth / 2), rightDepth = depth - leftDepth, found = new Map();
+  function visit(current, path) {
+    if (path.length === leftDepth) {
+      for (const join of frontiers[rightDepth].get(partialKey(current)) ?? []) {
+        const suffix = inverseAlgorithm(join.path);
+        if (path.length && suffix.length && path.at(-1) >> 1 === suffix[0] >> 1) continue;
+        const algorithm = [...path, ...suffix], text = algorithmText(algorithm);
+        if (!found.has(text)) found.set(text, { algorithm, goal: join.goal });
+      }
+      return;
+    }
+    for (let move = 0; move < 16; move++) {
+      if (path.length && path.at(-1) >> 1 === move >> 1) continue;
+      visit(stepPartial(current, move), [...path, move]);
+    }
+  }
+  visit(state, []);
+  const ordered = [...found.values()];
+  if (preferred) ordered.sort((a, b) => (algorithmText(b.algorithm) === preferred) - (algorithmText(a.algorithm) === preferred));
+  const represented = new Set();
+  return ordered.flatMap(({ algorithm, goal }) => {
+    const equivalence = commutingKey(state, algorithm);
+    if (represented.has(equivalence)) return [];
+    represented.add(equivalence);
+    return [{ algorithm: algorithmText(algorithm), goal,
+      hold: formatHold(solutionHold(definition.goals[goal], algorithm, definition.center ? "center" : "arrow")) }];
+  });
+}
+
+export function generateCases(definition, maxDepth = 4) {
+  const start = partialTarget(definition.target), shorter = shorterDistances(definition.target, maxDepth - 1, definition.goals),
+    mirror = caseMirror(definition), pairCache = new Map(), frontiers = goalFrontiers(definition), byDepth = {};
+  const pairKey = (state) => {
+    const key = partialKey(state);
+    if (!pairCache.has(key)) pairCache.set(key, casePairKey(state, definition, mirror));
+    return pairCache.get(key);
+  };
+  const represented = new Set([pairKey(start)]);
+  let level = [{ state: start, path: [] }];
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    const next = [], records = [];
+    for (const node of level) for (const move of depth === 1 ? definition.firstMoves : Array.from({ length: 16 }, (_, i) => i)) {
+      if (node.path.length && node.path.at(-1) >> 1 === move >> 1) continue;
+      const state = stepPartial(node.state, move);
+      if ((shorter.get(partialKey(state)) ?? Infinity) < depth) continue;
+      const key = pairKey(state);
+      if (represented.has(key)) continue;
+      represented.add(key);
+      const path = [...node.path, move], sequence = path.map((m) => m.toString(16)).join("");
+      next.push({ state, path });
+      const solutions = allOptimalSolutions(state, definition, depth, frontiers, algorithmText(inverseAlgorithm(path)));
+      if (!solutions.length) throw new Error("Case has no optimal solution");
+      records.push({ id: `${depth}-${sequence}`, name: "", state: statePattern(state), solutions });
+    }
+    byDepth[depth] = records; level = next;
+  }
+  return { byDepth, shorter };
+}
+
+export function preserveOrbitEdits(previous, generated, definition) {
+  const mirror = caseMirror(definition), old = new Map();
+  previous.forEach((record, index) => {
+    const state = record.state ? partialTarget(record.state) : applyPartial(partialTarget(definition.target),
+      inverseAlgorithm(parseScramble(record.solutions?.[0]?.algorithm ?? record.solutions?.[0] ?? record.solution)));
+    const key = casePairKey(state, definition, mirror);
+    if (!old.has(key)) old.set(key, { id: record.id, index, names: [] });
+    const item = old.get(key);
+    if (record.name && !item.names.includes(record.name)) item.names.push(record.name);
+  });
+  return generated.map((record, index) => {
+    const prior = old.get(casePairKey(partialTarget(record.state), definition, mirror));
+    return { ...record, id: prior?.id ?? record.id, name: prior?.names.join(" / ") ?? "",
+      order: prior?.index ?? previous.length + index };
+  }).sort((a, b) => a.order - b.order).map(({ order, ...record }) => record);
+}
+
 async function main() {
-  const definitions = caseDefinitions(),
-    manifest = {
-      version: 2,
-      pageSize: 40,
-      goal: "fixed pictured seed; reject shorter formations on any face/slot using only defined pieces",
-      modes: {},
-    };
+  const definitions = caseDefinitions(), manifest = { version: 3, pageSize: 40,
+    goal: "one case per regrip/mirror orbit; all noncommuting optimal completions on any compatible face/slot", modes: {} };
   for (const [mode, definition] of Object.entries(definitions)) {
     const { byDepth } = generateCases(definition);
     await mkdir(new URL(mode + "/", root), { recursive: true });
@@ -168,40 +184,17 @@ async function main() {
     for (let depth = 1; depth <= 4; depth++) {
       const url = new URL(`${mode}/${depth}.json`, root);
       let previous = [];
-      try {
-        previous = JSON.parse(await readFile(url, "utf8"));
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
-      }
-      const records = groupCases(preserveCaseEdits(previous, byDepth[depth]), definition);
-      await writeFile(
-        url,
-        "[\n" +
-          records.map((c) => "  " + JSON.stringify(c)).join(",\n") +
-          "\n]\n",
-      );
+      try { previous = JSON.parse(await readFile(url, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      const records = preserveOrbitEdits(previous, byDepth[depth], definition);
+      await writeFile(url, "[\n" + records.map((record) => "  " + JSON.stringify(record)).join(",\n") + "\n]\n");
       counts[depth] = records.length;
     }
-    manifest.modes[mode] = {
-      target: definition.target,
-      mirrors: definition.mirrors,
-      firstMoves: algorithmText(definition.firstMoves),
-      counts,
-      completionGoals: definition.goals.length,
-    };
+    manifest.modes[mode] = { target: definition.target, goals: definition.goals, mirrors: true,
+      mirrorFirst: !!definition.mirrorFirst, center: !!definition.center,
+      firstMoves: algorithmText(definition.firstMoves), counts, completionGoals: definition.goals.length };
     console.log(mode, counts);
   }
-  manifest.revision = createHash("sha256")
-    .update(JSON.stringify(manifest))
-    .digest("hex")
-    .slice(0, 12);
-  await writeFile(
-    new URL("manifest.json", root),
-    JSON.stringify(manifest, null, 2) + "\n",
-  );
+  manifest.revision = createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 12);
+  await writeFile(new URL("manifest.json", root), JSON.stringify(manifest, null, 2) + "\n");
 }
-if (
-  process.argv[1] &&
-  new URL(process.argv[1], "file://").href === import.meta.url
-)
-  await main();
+if (process.argv[1] && new URL(process.argv[1], "file://").href === import.meta.url) await main();

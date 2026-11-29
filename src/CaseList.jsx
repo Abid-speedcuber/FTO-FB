@@ -1,22 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CASE_SESSION_KEY, readSession } from "./session.js";
 import { useSession } from "./use-session.js";
-import { DEFAULT_CIF_FRAME, frameForCamera } from "./vendor/orientation.js";
-import { formatAlgorithm } from "./view-notation.js";
+import { DEFAULT_CIF_FRAME, frameForCamera, snappedViewRotation } from "./vendor/orientation.js";
+import { casePresentation } from "./case-catalog.js";
+import { formatAlgorithm, formatHold } from "./view-notation.js";
 import { PuzzleViewer } from "./vendor/puzzle-viewer.js";
 import { moves, parseScramble } from "./model/fto.js";
 import {
   CASE_MODES,
-  caseFrames,
-  mirrorAlgorithm,
+  casePlayback,
   partialTarget,
   partialKey,
-  applyPartial,
-  inverseAlgorithm,
 } from "./model/cases.js";
 import { CaseSnapshots, CASE_CAMERA_RADIUS } from "./case-snapshots.js";
 
-function CasePlayer({ target, solution, playSignal, action, onPlaying, onStep, onFrameChange, visible }) {
+function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onPlaying, onStep, onFrameChange, visible }) {
   const host = useRef(),
     viewer = useRef(),
     raf = useRef(),
@@ -26,7 +24,7 @@ function CasePlayer({ target, solution, playSignal, action, onPlaying, onStep, o
     cameraView = useRef(null),
     frameCallback = useRef();
   frameCallback.current = onFrameChange;
-  const parts = useMemo(() => caseFrames(target, solution), [target, solution]);
+  const parts = useMemo(() => casePlayback(state, solution), [state, solution]);
   function pause() {
     cancelAnimationFrame(raf.current);
     playing.current = false;
@@ -76,8 +74,8 @@ function CasePlayer({ target, solution, playSignal, action, onPlaying, onStep, o
     try {
       viewer.current = new PuzzleViewer(host.current, { fitToView: true });
       viewer.current.resize();
-      viewer.current.setFrame(3, parts.frames[0], parts.mask, [], cameraView.current ?? {
-        ...viewer.current.view(), radius: CASE_CAMERA_RADIUS,
+      viewer.current.setFrame(3, parts.frames[0], parts.mask, [], {
+        rotation: snappedViewRotation(hold).toArray(), radius: cameraView.current?.radius ?? CASE_CAMERA_RADIUS,
       });
       const updateFrame = () => frameCallback.current?.(frameForCamera(viewer.current.camera));
       viewer.current.controls.addEventListener("change", updateFrame);
@@ -92,6 +90,11 @@ function CasePlayer({ target, solution, playSignal, action, onPlaying, onStep, o
       viewer.current = null;
     };
   }, [parts]);
+  useEffect(() => {
+    if (viewer.current && holdSignal) viewer.current.setView({
+      ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray(),
+    });
+  }, [holdSignal]);
   useEffect(() => {
     if (!playSignal) return;
     if (action === "previous" || action === "next") {
@@ -113,7 +116,7 @@ function CasePlayer({ target, solution, playSignal, action, onPlaying, onStep, o
 }
 function CaseCard({
   entry,
-  target,
+  definition,
   mode,
   revision,
   index,
@@ -131,18 +134,14 @@ function CaseCard({
     [step, setStep] = useState(0),
     [turning, setTurning] = useState(false),
     [selectedSolution, setSelectedSolution] = useState(0),
-    [frame, setFrame] = useState(DEFAULT_CIF_FRAME);
-  const solutions = useMemo(() => entry.solutions.map((text) => {
-    const algorithm = parseScramble(text);
-    return mirrored ? mirrorAlgorithm(algorithm) : algorithm;
-  }), [entry.solutions, mirrored]);
-  const solution = solutions[selectedSolution];
+    [frame, setFrame] = useState(DEFAULT_CIF_FRAME),
+    [holdSignal, setHoldSignal] = useState(0);
+  const presentation = useMemo(() => casePresentation(entry, definition, mode, mirrored),
+    [entry, definition, mode, mirrored]);
+  const { state, solutions } = presentation, selected = solutions[selectedSolution], solution = selected.moves;
   const key = `${mode}:${entry.id}:${mirrored ? "mirror" : "base"}`;
-  const snapshotKey = useMemo(
-    () =>
-      `${revision}:${mode}:${partialKey(applyPartial(partialTarget(target), inverseAlgorithm(solution)))}`,
-    [target, solution, mode, revision],
-  );
+  const previewView = useMemo(() => ({ rotation: snappedViewRotation(solutions[0].hold).toArray() }), [solutions]);
+  const snapshotKey = `${revision}:${mode}:${partialKey(partialTarget(state))}:${solutions[0].marker}`;
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -160,7 +159,7 @@ function CaseCard({
     if (!near) return;
     let cancelled = false;
     pool
-      .request(snapshotKey, target, solution)
+      .request(snapshotKey, state, previewView)
       .then((url) => {
         if (!cancelled) setImage(url);
       })
@@ -170,9 +169,9 @@ function CaseCard({
     return () => {
       cancelled = true;
     };
-  }, [near, pool, snapshotKey, target, solution]);
+  }, [near, pool, snapshotKey, state, previewView]);
   const focused = active.key === key;
-  const displayFrame = focused ? frame : DEFAULT_CIF_FRAME;
+  const displayFrame = focused ? frame : solutions[0].hold;
   return (
     <article
       ref={article}
@@ -188,16 +187,16 @@ function CaseCard({
         </div>
         {entry.name && <h2>{entry.name}</h2>}
         <div className="case-solutions">
-          {solutions.length === 1 ? (
-            <div className="case-algorithm">{formatAlgorithm(solution, displayFrame)}</div>
-          ) : solutions.map((algorithm, i) => (
-            <button type="button" key={i} className="case-alternative case-algorithm"
+          {solutions.map((alternative, i) => {
+            const shownHold = focused && selectedSolution === i ? displayFrame : alternative.hold;
+            return <button type="button" key={i} className="case-alternative"
               aria-pressed={selectedSolution === i}
-              aria-label={`Solution ${i + 1}: ${formatAlgorithm(algorithm, displayFrame)}`}
-              onClick={() => { setSelectedSolution(i); activate(key, false); }}>
-              {formatAlgorithm(algorithm, displayFrame)}
-            </button>
-          ))}
+              aria-label={`Solution ${i + 1}: ${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
+              onClick={() => { setSelectedSolution(i); setHoldSignal((value) => value + 1); activate(key, false); }}>
+              <span className="case-hold">{formatHold(shownHold)}</span>
+              <span className="case-algorithm">{formatAlgorithm(alternative.moves, shownHold)}</span>
+            </button>;
+          })}
         </div>
         <div className="case-transport" role="group" aria-label="Solution playback">
           <button type="button" aria-label="Previous move" title="Previous move"
@@ -232,8 +231,10 @@ function CaseCard({
       >
         {focused ? (
           <CasePlayer
-            target={target}
+            state={state}
             solution={solution}
+            hold={selected.hold}
+            holdSignal={holdSignal}
             playSignal={active.playSignal}
             action={active.action}
             onPlaying={setPlaying}
@@ -257,6 +258,7 @@ export default function CaseList({ visible }) {
     [page, setPage] = useState(Number.isInteger(saved?.page) && saved.page > 0 ? saved.page : 1),
     [manifest, setManifest] = useState(null),
     [cases, setCases] = useState([]),
+    [loadedCatalog, setLoadedCatalog] = useState(""),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [active, setActive] = useState({ key: "", playSignal: 0 });
@@ -274,7 +276,10 @@ export default function CaseList({ visible }) {
         if (!r.ok) throw new Error("Could not load the case catalog");
         return r.json();
       })
-      .then(setManifest)
+      .then((data) => {
+        if (data.version !== 3) throw new Error("Case catalog is outdated. Reload to update.");
+        setManifest(data);
+      })
       .catch((e) => {
         if (e.name !== "AbortError") setError(e.message);
       });
@@ -301,13 +306,15 @@ export default function CaseList({ visible }) {
             (c) =>
               typeof c.id !== "string" ||
               typeof c.name !== "string" ||
-              !Array.isArray(c.solutions) || !c.solutions.length ||
-              c.solutions.some((solution) => typeof solution !== "string" ||
-                parseScramble(solution).length !== depth),
+              !Array.isArray(c.state) || !Array.isArray(c.solutions) || !c.solutions.length ||
+              c.solutions.some((solution) => typeof solution.algorithm !== "string" ||
+                !Number.isInteger(solution.goal) || typeof solution.hold !== "string" ||
+                parseScramble(solution.algorithm).length !== depth),
           )
         )
           throw new Error("Invalid case file");
         setCases(data);
+        setLoadedCatalog(`${mode}:${depth}`);
         setPage((old) => Math.min(old, Math.max(1, Math.ceil(data.length / 40))));
         setLoading(false);
       })
@@ -327,7 +334,7 @@ export default function CaseList({ visible }) {
   };
   const totalPages = Math.max(1, Math.ceil(cases.length / 40)),
     definition = manifest?.modes[mode],
-    slice = cases.slice((page - 1) * 40, page * 40);
+    slice = loadedCatalog === `${mode}:${depth}` ? cases.slice((page - 1) * 40, page * 40) : [];
   function changePage(next) {
     setPage(next);
     setActive({ key: "", playSignal: 0 });
@@ -405,7 +412,7 @@ export default function CaseList({ visible }) {
         </label>
         <span className="case-count">
           {!loading && cases.length
-            ? `${(page - 1) * 40 + 1}–${Math.min(page * 40, cases.length)} of ${cases.length}`
+            ? `${(page - 1) * 40 + 1}–${Math.min(page * 40, cases.length)} of ${cases.length}${definition?.mirrors ? " pairs" : ""}`
             : ""}
         </span>
         {pagination}
@@ -424,7 +431,7 @@ export default function CaseList({ visible }) {
               <CaseCard
                 key={`${mode}:${depth}:${entry.id}:${mirrored}`}
                 entry={entry}
-                target={definition.target}
+                definition={definition}
                 mode={mode}
                 revision={manifest.revision}
                 index={n}
@@ -437,8 +444,8 @@ export default function CaseList({ visible }) {
             );
             return definition.mirrors ? (
               <div className="case-pair" key={`${mode}:${depth}:${entry.id}`}>
-                {card(false)}
-                {card(true)}
+                {card(!!definition.mirrorFirst)}
+                {card(!definition.mirrorFirst)}
               </div>
             ) : (
               card(false)

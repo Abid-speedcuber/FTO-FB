@@ -1,254 +1,193 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import {
-  caseDefinitions,
-  partialTarget,
-  partialKey,
-  applyPartial,
-  inverseAlgorithm,
-  mirrorAlgorithm,
-  caseFrames,
-} from "../src/model/cases.js";
-import {
-  parseScramble,
-  moves,
-  physicalGroups,
-  solved,
-  slotKey,
-} from "../src/model/fto.js";
-import {
-  shorterDistances,
-  preserveCaseEdits,
-  generateCases,
-  groupCases,
-  commutingKey,
-} from "../scripts/generate-cases.mjs";
+import * as THREE from "three";
+import { caseDefinitions, partialTarget, partialKey, stepPartial, applyPartial,
+  inverseAlgorithm, mirrorAlgorithm, algorithmText, casePlayback } from "../src/model/cases.js";
+import { parseScramble, moves, physicalGroups, solved, slotKey, FACES } from "../src/model/fto.js";
+import { caseOrbit, casePairKey, caseMirror, transformCase, rotatedCaseMoves,
+  solutionHold, statePattern } from "../src/model/case-symmetry.js";
+import { casePresentation } from "../src/case-catalog.js";
+import { formatAlgorithm, formatHold, parseHold } from "../src/view-notation.js";
+import { snappedViewRotation } from "../src/vendor/orientation.js";
+import { shorterDistances, commutingKey, preserveOrbitEdits } from "../scripts/generate-cases.mjs";
 const definitions = caseDefinitions();
-const manifest = JSON.parse(
-  await readFile(
-    new URL("../public/cases/manifest.json", import.meta.url),
-    "utf8",
-  ),
-);
-test("case targets use only the pictured pieces and defined white centers", () => {
+const manifest = JSON.parse(await readFile(new URL("../public/cases/manifest.json", import.meta.url), "utf8"));
+const catalog = {};
+for (const mode of Object.keys(definitions)) {
+  catalog[mode] = {};
+  for (let depth = 1; depth <= 4; depth++) catalog[mode][depth] = JSON.parse(await readFile(
+    new URL(`../public/cases/${mode}/${depth}.json`, import.meta.url), "utf8"));
+}
+
+test("case seeds retain the requested physical pieces and all categories now have mirrors", () => {
+  assert.equal(manifest.version, 3);
   for (const [mode, definition] of Object.entries(definitions)) {
-    const state = partialTarget(definition.target),
-      white = [...state].filter((c) => c === 1).length;
-    const pieces = physicalGroups().filter((g) => g.some((id) => state[id]));
+    const mask = new Set(definition.target.map(([slot]) => slot));
+    const pieces = physicalGroups().filter((piece) => piece.some((slot) => mask.has(slot)));
     assert.equal(pieces.length, mode === "fc+1" ? 9 : 6);
-    assert.ok(pieces.every((g) => g.every((id) => state[id])));
-    assert.equal(
-      [...state].filter(Boolean).length,
-      mode === "arrow" ? 11 : mode === "fc+1" ? 15 : 9,
-    );
-    const centers = physicalGroups().filter(
-      (g) => g.length === 1 && state[g[0]] === 1,
-    );
-    assert.equal(centers.length, mode === "arrow" ? 1 : 3);
-    assert.deepEqual(manifest.modes[mode].target, definition.target);
+    assert.ok(pieces.every((piece) => piece.every((slot) => mask.has(slot))));
+    assert.equal(definition.target.length, mode === "arrow" ? 11 : mode === "fc+1" ? 15 : 9);
+    assert.equal(definition.goals.length, mode === "arrow" ? 24 : mode === "fc+1" ? 72 : 12);
+    assert.equal(manifest.modes[mode].mirrors, true);
   }
-  const arrow = new Map(definitions.arrow.target),
-    groups = physicalGroups();
-  const edges = groups
-    .filter((g) => g.length === 2 && g.every((id) => arrow.has(id)))
-    .map((g) =>
-      g
-        .map((id) => arrow.get(id))
-        .sort()
-        .join(","),
-    );
-  assert.deepEqual(edges.sort(), ["0,1", "0,2"]);
-  const corner = groups.find(
-    (g) => g.length === 4 && g.every((id) => arrow.has(id)),
-  );
-  assert.equal(
-    corner.find((id) => Math.floor(id / 9) === 3),
-    35,
-  );
-  assert.equal(arrow.get(35), 6);
-  assert.deepEqual(
-    groups
-      .filter((g) => g.length === 1 && arrow.has(g[0]))
-      .map(([id]) => arrow.get(id))
-      .sort(),
-    [0, 2, 4],
-  );
+  assert.deepEqual(definitions.center.firstMoves, parseScramble("R"));
+  assert.equal(manifest.modes.center.mirrorFirst, true);
+  const arrow = new Map(definitions.arrow.target);
+  assert.equal(arrow.get(35), 6); // Flipped orange corner at the pictured front tip.
+  assert.equal(arrow.get(25), 1); assert.equal(arrow.get(14), 2);
 });
-test("mirror substitution matches the requested move pairs and is reversible", () => {
-  assert.equal(
-    mirrorAlgorithm(parseScramble("R BR U D B F L BL R'"))
-      .map((m) => moves[m].name)
-      .join(" "),
-    "L' BL' U' D' B' F' R' BR' L",
-  );
-  for (let m = 0; m < 16; m++) {
-    assert.deepEqual(mirrorAlgorithm(mirrorAlgorithm([m])), [m]);
-    assert.equal(mirrorAlgorithm([m ^ 1])[0], mirrorAlgorithm([m])[0] ^ 1);
-  }
-});
-test("catalog groups identical patterns and keeps only noncommuting shortest alternatives", async () => {
-  let alternateCount = 0;
+
+test("rotation and piece-role mirror symmetries commute with actual turns and preserve goals", () => {
   for (const [mode, definition] of Object.entries(definitions)) {
-    const target = partialTarget(definition.target),
-      shorter = shorterDistances(definition.target, 3, definition.goals),
-      allowed = new Set(definition.firstMoves);
+    const state = applyPartial(partialTarget(definition.target), parseScramble("R U B' L")), mirror = caseMirror(definition);
+    const goalKeys = new Set(definition.goals.map((goal) => partialKey(partialTarget(goal))));
+    assert.equal(partialKey(mirror(mirror(state))), partialKey(state));
+    for (const goal of definition.goals) assert.ok(goalKeys.has(partialKey(mirror(partialTarget(goal)))));
+    for (let move = 0; move < 16; move++) {
+      assert.equal(partialKey(mirror(stepPartial(state, move))),
+        partialKey(stepPartial(mirror(state), mirrorAlgorithm([move])[0])));
+      for (let rotation = 0; rotation < 24; rotation++)
+        assert.equal(partialKey(transformCase(stepPartial(state, move), rotation)),
+          partialKey(stepPartial(transformCase(state, rotation), rotatedCaseMoves[rotation][move])));
+    }
+    if (mode === "center") {
+      assert.equal(caseOrbit(state, true), caseOrbit(transformCase(state, 0, 1), true));
+    }
+  }
+});
+
+test("catalog has no rotated/mirrored duplicates and every alternative solves its explicit case optimally", () => {
+  let otherFace = 0, nonDefaultHold = 0;
+  for (const [mode, definition] of Object.entries(definitions)) {
+    const shorter = shorterDistances(definition.target, 3, definition.goals), seen = new Set(), mirror = caseMirror(definition);
     for (let depth = 1; depth <= 4; depth++) {
-      const records = JSON.parse(await readFile(
-        new URL(`../public/cases/${mode}/${depth}.json`, import.meta.url), "utf8"));
+      const records = catalog[mode][depth];
       assert.equal(records.length, manifest.modes[mode].counts[depth]);
-      const ids = new Set(), seenStates = new Set();
       for (const entry of records) {
         assert.equal(typeof entry.name, "string");
-        assert.ok(!ids.has(entry.id)); ids.add(entry.id);
+        const state = partialTarget(entry.state), key = casePairKey(state, definition, mirror), equivalent = new Set();
+        assert.ok(!seen.has(key), `duplicate ${mode} ${entry.id}`); seen.add(key);
+        assert.ok((shorter.get(partialKey(state)) ?? Infinity) >= depth);
         assert.ok(entry.solutions.length);
-        const state = applyPartial(target, inverseAlgorithm(parseScramble(entry.solutions[0]))),
-          key = partialKey(state), equivalences = new Set();
-        assert.ok(!seenStates.has(key), "one card per pattern, including its mirror");
-        seenStates.add(key);
-        assert.ok((shorter.get(key) ?? Infinity) >= depth);
-        for (const text of entry.solutions) {
-          const solution = parseScramble(text), setup = inverseAlgorithm(solution);
-          assert.equal(solution.length, depth);
-          assert.ok(allowed.has(setup[0]));
-          assert.equal(partialKey(applyPartial(target, setup)), key);
-          assert.equal(partialKey(applyPartial(state, solution)), partialKey(target));
-          const equivalence = commutingKey(state, solution);
-          assert.ok(!equivalences.has(equivalence), "commuting alternatives are collapsed");
-          equivalences.add(equivalence);
-          if (definition.mirrors) {
-            const mirrorState = applyPartial(target, inverseAlgorithm(mirrorAlgorithm(solution))),
-              mirrorKey = partialKey(mirrorState);
-            assert.ok((shorter.get(mirrorKey) ?? Infinity) >= depth);
-            if (mirrorKey !== key) {
-              // Multiple alternatives must produce the same derived mirror card.
-              if (text === entry.solutions[0]) {
-                assert.ok(!seenStates.has(mirrorKey)); seenStates.add(mirrorKey);
-              } else assert.ok(seenStates.has(mirrorKey));
-            }
+        for (const solution of entry.solutions) {
+          const algorithm = parseScramble(solution.algorithm), goal = definition.goals[solution.goal];
+          assert.equal(algorithm.length, depth);
+          assert.equal(partialKey(applyPartial(state, algorithm)), partialKey(partialTarget(goal)));
+          const equivalence = commutingKey(state, algorithm);
+          assert.ok(!equivalent.has(equivalence)); equivalent.add(equivalence);
+          const hold = solutionHold(goal, algorithm, mode);
+          assert.equal(solution.hold, formatHold(hold));
+          assert.equal(parseHold(solution.hold), hold);
+          if (solution.hold !== "{U,F}") nonDefaultHold++;
+          if (Math.floor(goal.find(([, color]) => color === 0)[0] / 9) !== 3) otherFace++;
+          if (mode === "center") {
+            const last = formatAlgorithm(algorithm, hold).split(" ").at(-1);
+            assert.equal(last, moves[algorithm.at(-1)].dir > 0 ? "L" : "R'");
           }
         }
-        alternateCount += entry.solutions.length - 1;
+        if (mode === "center") assert.ok(entry.solutions[0].algorithm.endsWith("R'") ||
+          moves[parseScramble(entry.solutions[0].algorithm).at(-1)].dir < 0);
       }
-      // Sample actual animated frames, including each retained alternative.
-      for (const entry of [records[0], records.at(-1)]) if (entry)
-        for (const text of entry.solutions) {
-          const { frames, mask } = caseFrames(definition.target, parseScramble(text)),
-            slots = new Map(solved.map((s) => [slotKey(s.vertices), s.id])), end = new Uint8Array(72);
-          for (const sticker of frames.at(-1)) if (mask.has(sticker.id))
-            end[slots.get(slotKey(sticker.vertices))] = sticker.color + 1;
-          assert.equal(partialKey(end), partialKey(target));
-        }
-      assert.deepEqual(groupCases(records, definition), records, "grouping is idempotent");
     }
   }
-  assert.ok(alternateCount > 0, "distinct shortest alternatives are preserved");
+  assert.ok(otherFace > 0 && nonDefaultHold > 0, "any-face completions need distinct holds");
 });
 
-test("regeneration preserves manually edited names and file order", () => {
-  const generated = [
-    { id: "a", name: "", solution: "R'" },
-    { id: "b", name: "", solution: "R" },
-    { id: "c", name: "", solution: "U" },
-  ];
-  const edited = [
-    { ...generated[1], name: "Recognizable" },
-    { ...generated[0], name: "Another" },
-  ];
-  const merged = preserveCaseEdits(edited, generated);
-  assert.deepEqual(
-    merged.map((c) => c.id),
-    ["b", "a", "c"],
-  );
-  assert.deepEqual(
-    merged.map((c) => c.name),
-    ["Recognizable", "Another", ""],
-  );
-  assert.ok(merged.every((c) => !Object.hasOwn(c, "order")));
-});
+function independentSolutions(state, goals, depth) {
+  const targetKeys = new Set(goals.map((goal) => partialKey(partialTarget(goal)))), found = new Set();
+  function visit(current, path) {
+    if (path.length === depth) {
+      if (targetKeys.has(partialKey(current))) found.add(commutingKey(state, path));
+      return;
+    }
+    for (let move = 0; move < 16; move++) {
+      if (path.length && path.at(-1) >> 1 === move >> 1) continue;
+      visit(stepPartial(current, move), [...path, move]);
+    }
+  }
+  visit(state, []); return found;
+}
 
-test("shorter completions on another face or slot are rejected using only defined pieces", async () => {
-  for (const [mode, count] of [
-    ["arrow", 24],
-    ["fc+1", 72],
-    ["center", 12],
-  ]) {
-    const definition = definitions[mode];
-    assert.equal(definition.goals.length, count);
-    const signature = (pattern) => {
-      const colors = new Array(8).fill(0);
-      for (const [, c] of pattern) colors[c]++;
-      return colors;
-    };
-    for (const goal of definition.goals)
-      assert.deepEqual(signature(goal), signature(definition.target));
-    const shorter = shorterDistances(definition.target, 3, definition.goals);
-    assert.equal(shorter.get(partialKey(partialTarget(definition.target))), 0);
-    if (mode === "arrow") {
-      const twoMoveCase = applyPartial(
-        partialTarget(definition.target),
-        parseScramble("U F'"),
-      );
-      const distance = shorter.get(partialKey(twoMoveCase));
-      assert.ok(
-        distance < 2,
-        `U F' should have a shorter completion; found ${distance}`,
-      );
-      const records = JSON.parse(
-        await readFile(
-          new URL("../public/cases/arrow/2.json", import.meta.url),
-          "utf8",
-        ),
-      );
-      assert.equal(distance, 1);
-      assert.ok(
-        generateCases(
-          { ...definition, goals: [definition.target] },
-          2,
-        ).byDepth[2].some((c) => c.solution === "F U'"),
-      );
-      assert.ok(
-        !records.some((c) => c.solutions.some((s) => s === "F U'" || s === "F' U")),
-      );
+test("all shortest alternatives to any face match independent forward enumeration", () => {
+  for (const [mode, definition] of Object.entries(definitions)) for (let depth = 1; depth <= 4; depth++) {
+    const records = catalog[mode][depth], samples = depth <= 2 ? records : [records[0], records.at(-1),
+      records.reduce((best, entry) => entry.solutions.length > best.solutions.length ? entry : best)];
+    for (const entry of samples) {
+      const state = partialTarget(entry.state);
+      assert.deepEqual(new Set(entry.solutions.map((solution) => commutingKey(state, parseScramble(solution.algorithm)))),
+        independentSolutions(state, definition.goals, depth), `${mode} ${entry.id}`);
     }
   }
 });
 
-test("adjacent swaps commute on defined pieces only, without collapsing unrelated routes", () => {
-  const definition = definitions.arrow, target = partialTarget(definition.target);
-  const stateFor = (text) => applyPartial(target, inverseAlgorithm(parseScramble(text)));
-  const key = (text) => commutingKey(stateFor(text), parseScramble(text));
-  assert.equal(key("B' F' R'"), key("F' B' R'"));
-  // Find a swap which commutes on the pattern but not on all 72 stickers.
-  const full = Uint8Array.from({ length: 72 }, (_, i) => i + 1);
-  let found = false;
-  for (let a = 0; a < 16; a++) for (let b = a + 1; b < 16; b++) {
-    const path = [a, b], swapped = [b, a];
-    if (partialKey(applyPartial(target, path)) === partialKey(applyPartial(target, swapped)) &&
-        partialKey(applyPartial(full, path)) !== partialKey(applyPartial(full, swapped))) {
-      assert.equal(commutingKey(target, path), commutingKey(target, swapped));
-      found = true;
+test("Arrow and FC+1 holds put the completed triplet at the top of the front face", () => {
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100), pieces = physicalGroups();
+  for (const mode of ["arrow", "fc+1"]) for (const entry of catalog[mode][3].slice(0, 20)) {
+    for (const mirrored of [false, true]) for (const solution of casePresentation(entry, manifest.modes[mode], mode, mirrored).solutions) {
+      const paint = new Map(solution.goal), corner = pieces.find((piece) => piece.length === 4 && piece.every((slot) => paint.has(slot))),
+        tip = solved[corner[0]].vertices.find((point) => point.some((value) => Math.abs(value) === 3)),
+        front = FACES.find((face) => face.name === solution.hold.front);
+      const q = snappedViewRotation(solution.hold).invert();
+      camera.position.set(0, 0, 9).applyQuaternion(q); camera.quaternion.copy(q); camera.updateMatrixWorld();
+      const tipY = new THREE.Vector3(...tip).multiplyScalar(2 / 3).project(camera).y;
+      const vertices = front.normal.map((sign, axis) => [0, 1, 2].map((i) => axis === i ? 3 * sign : 0));
+      for (const vertex of vertices) assert.ok(tipY >= new THREE.Vector3(...vertex).multiplyScalar(2 / 3).project(camera).y - 1e-8);
     }
   }
-  assert.ok(found, "partial-piece commutation differs from full-puzzle commutation");
-  assert.notEqual(commutingKey(target, parseScramble("R U")),
-    commutingKey(target, parseScramble("U R")));
-  const records = ["B' F' R'", "F' B' R'"].map((solution, i) => ({ id: String(i), name: "", solution }));
-  assert.equal(groupCases(records, definition).length, 1);
-  assert.deepEqual(groupCases(records, definition)[0].solutions, ["B' F' R'"]);
 });
 
-test("grouping preserves distinct routes, case order, names, and derived mirror alternatives", () => {
-  const definition = definitions.arrow;
-  const records = [
-    { id: "keep-first", name: "Recognizable", solution: "R BR' R'" },
-    { id: "other-pattern", name: "", solution: "R'" },
-    { id: "alternate", name: "", solution: "U' B U" },
-    { id: "mirror-alternate", name: "", solution: "U B' U'" },
-  ];
-  const grouped = groupCases(records, definition);
-  assert.deepEqual(grouped, [
-    { id: "keep-first", name: "Recognizable", solutions: ["R BR' R'", "U' B U"] },
-    { id: "other-pattern", name: "", solutions: ["R'"] },
-  ]);
+test("mirror presentations and animation frames keep the same case across alternatives", () => {
+  const slots = new Map(solved.map((sticker) => [slotKey(sticker.vertices), sticker.id]));
+  for (const [mode, definition] of Object.entries(definitions)) for (const entry of [catalog[mode][4][0], catalog[mode][4].at(-1)])
+    for (const mirrored of [false, true]) {
+      const presentation = casePresentation(entry, manifest.modes[mode], mode, mirrored);
+      for (const solution of presentation.solutions) {
+        const { frames, mask } = casePlayback(presentation.state, solution.moves);
+        const actual = (frame) => {
+          const state = new Uint8Array(72);
+          for (const sticker of frame) if (mask.has(sticker.id)) state[slots.get(slotKey(sticker.vertices))] = sticker.color + 1;
+          return partialKey(state);
+        };
+        assert.equal(actual(frames[0]), partialKey(partialTarget(presentation.state)));
+        assert.equal(actual(frames.at(-1)), partialKey(partialTarget(solution.goal)));
+      }
+    }
+});
+
+test("center pair counts agree with an independent all-move orbit BFS", () => {
+  const definition = definitions.center, mirror = caseMirror(definition), start = partialTarget(definition.target),
+    seen = new Set([casePairKey(start, definition, mirror)]), counts = [];
+  let level = [start];
+  for (let depth = 1; depth <= 4; depth++) {
+    const next = [];
+    for (const state of level) for (let move = 0; move < 16; move++) {
+      const moved = stepPartial(state, move), key = casePairKey(moved, definition, mirror);
+      if (seen.has(key)) continue;
+      seen.add(key); next.push(moved);
+    }
+    counts.push(next.length); level = next;
+  }
+  assert.deepEqual(counts, [1, 9, 82, 556]);
+  assert.deepEqual(counts, [1, 2, 3, 4].map((depth) => catalog.center[depth].length));
+  assert.equal(level.filter((state) => caseOrbit(state, true) === caseOrbit(mirror(state), true)).length, 7);
+});
+
+test("regeneration merges rotated names while retaining edited file order", () => {
+  const definition = definitions.arrow, [a, b] = catalog.arrow[2],
+    rotated = { ...a, id: "old-first", name: "Recognizable", state: statePattern(transformCase(partialTarget(a.state), 5)) },
+    previous = [rotated, { ...b, name: "Other" }, { ...a, name: "Alias" }];
+  const merged = preserveOrbitEdits(previous, [b, a], definition);
+  assert.deepEqual(merged.map((entry) => entry.id), ["old-first", b.id]);
+  assert.deepEqual(merged.map((entry) => entry.name), ["Recognizable / Alias", "Other"]);
+});
+
+test("shorter completions and commuting-only alternatives remain excluded", () => {
+  const definition = definitions.arrow, state = applyPartial(partialTarget(definition.target), parseScramble("U F'")),
+    shorter = shorterDistances(definition.target, 3, definition.goals), mirror = caseMirror(definition);
+  assert.equal(shorter.get(partialKey(state)), 1);
+  const key = casePairKey(state, definition, mirror);
+  assert.ok(!catalog.arrow[2].some((entry) => casePairKey(partialTarget(entry.state), definition, mirror) === key));
+  const start = applyPartial(partialTarget(definition.target), inverseAlgorithm(parseScramble("B' F' R'")));
+  assert.equal(commutingKey(start, parseScramble("B' F' R'")), commutingKey(start, parseScramble("F' B' R'")));
 });

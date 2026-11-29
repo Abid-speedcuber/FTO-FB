@@ -1,5 +1,5 @@
 import { PuzzleViewer } from "./vendor/puzzle-viewer.js";
-import { caseFrames } from "./model/cases.js";
+import { casePlayback } from "./model/cases.js";
 export const CASE_CAMERA_RADIUS = 8;
 export class CaseSnapshots {
   constructor() {
@@ -8,7 +8,7 @@ export class CaseSnapshots {
     this.queue = [];
     this.closed = false;
   }
-  request(key, target, solution) {
+  request(key, state, view) {
     if (this.cache.has(key)) {
       const value = this.cache.get(key);
       this.cache.delete(key);
@@ -17,7 +17,7 @@ export class CaseSnapshots {
     }
     if (this.pending.has(key)) return this.pending.get(key);
     const promise = new Promise((resolve, reject) =>
-      this.queue.push({ key, target, solution, resolve, reject }),
+      this.queue.push({ key, state, view, resolve, reject }),
     );
     this.pending.set(key, promise);
     this.schedule();
@@ -43,8 +43,8 @@ export class CaseSnapshots {
         this.viewer.resize();
         this.home = { ...this.viewer.view(), radius: CASE_CAMERA_RADIUS };
       }
-      const { frames, mask } = caseFrames(job.target, job.solution);
-      this.viewer.setFrame(3, frames[0], mask, [], this.home);
+      const { frames, mask } = casePlayback(job.state, []);
+      this.viewer.setFrame(3, frames[0], mask, [], { ...this.home, ...job.view });
       const url = this.viewer.renderer.domElement.toDataURL("image/webp", 0.85);
       this.cache.set(job.key, url);
       while (this.cache.size > 256)

@@ -81,8 +81,10 @@ export function caseDefinitions() {
     },
     center: {
       target: arrow.firstCenter,
-      firstMoves: parseScramble("R R'"),
-      mirrors: false,
+      firstMoves: parseScramble("R"),
+      mirrors: true,
+      mirrorFirst: true,
+      center: true,
     },
   };
   const bag = (pattern) => {
@@ -163,5 +165,15 @@ export function caseFrames(target, solution) {
     state = applyMove(state, moves[m]);
     frames.push(state);
   }
+  return { frames, mask };
+}
+
+// Every alternative starts at this explicit case position; its goal may be on
+// another face. Deriving the start by inverting one fixed goal loses that fact.
+export function casePlayback(pattern, algorithm) {
+  const colors = new Map(pattern), mask = new Set(colors.keys());
+  let state = solvedState(3).map((sticker) => ({ ...sticker, color: colors.get(sticker.id) ?? sticker.color }));
+  const frames = [state];
+  for (const move of algorithm) { state = applyMove(state, moves[move]); frames.push(state); }
   return { frames, mask };
 }
