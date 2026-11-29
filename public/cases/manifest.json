@@ -1157,7 +1157,6 @@
         ]
       ],
       "mirrors": true,
-      "mirrorFirst": false,
       "center": false,
       "firstMoves": "R R' L L' U U'",
       "counts": {
@@ -5698,7 +5697,6 @@
         ]
       ],
       "mirrors": true,
-      "mirrorFirst": false,
       "center": false,
       "firstMoves": "R R' L L' D D' U U'",
       "counts": {
@@ -6207,7 +6205,6 @@
         ]
       ],
       "mirrors": true,
-      "mirrorFirst": true,
       "center": true,
       "firstMoves": "R",
       "counts": {
@@ -6219,5 +6216,5 @@
       "completionGoals": 12
     }
   },
-  "revision": "cb35f86d38fe"
+  "revision": "bf1b7e6b2684"
 }

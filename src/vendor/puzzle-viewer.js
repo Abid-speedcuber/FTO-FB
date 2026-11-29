@@ -33,6 +33,8 @@ export class PuzzleViewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     host.append(this.renderer.domElement);
+    this.renderer.domElement.addEventListener("pointerdown", () => this.cancelViewAnimation());
+    this.renderer.domElement.addEventListener("wheel", () => this.cancelViewAnimation(), { passive: true });
     this.renderer.domElement.setAttribute(
       "aria-label",
       onSelect
@@ -107,9 +109,34 @@ export class PuzzleViewer {
   }
   setView(view) {
     if (!view) return;
+    this.cancelViewAnimation();
     this.controls.rotation.fromArray(view.rotation);
     this.controls.radius = view.radius;
     this.controls.update();
+  }
+  cancelViewAnimation() {
+    cancelAnimationFrame(this.viewAnimation);
+    this.viewAnimation = null;
+  }
+  animateView(view, duration = 350, onComplete = () => {}) {
+    this.cancelViewAnimation();
+    const start = this.controls.rotation.clone(),
+      target = new THREE.Quaternion().fromArray(view.rotation),
+      radius = this.controls.radius,
+      targetRadius = view.radius ?? radius;
+    if (start.angleTo(target) < 1e-6 && radius === targetRadius) { onComplete(); return; }
+    let began;
+    const tick = (time) => {
+      began ??= time;
+      const progress = Math.min(1, (time - began) / duration),
+        eased = progress * progress * (3 - 2 * progress);
+      this.controls.rotation.slerpQuaternions(start, target, eased);
+      this.controls.radius = radius + (targetRadius - radius) * eased;
+      this.controls.update();
+      this.viewAnimation = progress < 1 ? requestAnimationFrame(tick) : null;
+      if (progress === 1) onComplete();
+    };
+    this.viewAnimation = requestAnimationFrame(tick);
   }
   view() {
     return {
@@ -193,6 +220,7 @@ export class PuzzleViewer {
     }
   }
   dispose() {
+    this.cancelViewAnimation();
     this.controls.cancelAll();
     this.observer.disconnect();
     this.geometry.dispose();

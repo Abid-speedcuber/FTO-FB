@@ -14,12 +14,13 @@ import {
 } from "./model/cases.js";
 import { CaseSnapshots, CASE_CAMERA_RADIUS } from "./case-snapshots.js";
 
-function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onPlaying, onStep, onFrameChange, visible }) {
+function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onStep, onFrameChange, visible }) {
   const host = useRef(),
     viewer = useRef(),
     raf = useRef(),
     index = useRef(0),
     playing = useRef(false),
+    orienting = useRef(false),
     inTurn = useRef(false),
     cameraView = useRef(null),
     frameCallback = useRef();
@@ -27,6 +28,8 @@ function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onP
   const parts = useMemo(() => casePlayback(state, solution), [state, solution]);
   function pause() {
     cancelAnimationFrame(raf.current);
+    viewer.current?.cancelViewAnimation();
+    orienting.current = false;
     playing.current = false;
     onPlaying(false);
   }
@@ -36,6 +39,7 @@ function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onP
     if (index.current >= solution.length) {
       index.current = 0;
       onStep(0);
+      viewer.current.setPuzzle(3, parts.frames[0], parts.mask);
     }
     playing.current = true;
     onPlaying(true);
@@ -65,18 +69,27 @@ function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onP
       }
       raf.current = requestAnimationFrame(tick);
     }
-    raf.current = requestAnimationFrame(tick);
+    orienting.current = true;
+    viewer.current.animateView({
+      ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray(),
+    }, 437.5, () => {
+      orienting.current = false;
+      if (playing.current) raf.current = requestAnimationFrame(tick);
+    });
   }
   useEffect(() => {
     index.current = 0;
     inTurn.current = false;
     onStep(0);
     try {
-      viewer.current = new PuzzleViewer(host.current, { fitToView: true });
+      viewer.current = new PuzzleViewer(host.current);
       viewer.current.resize();
       viewer.current.setFrame(3, parts.frames[0], parts.mask, [], {
-        rotation: snappedViewRotation(hold).toArray(), radius: cameraView.current?.radius ?? CASE_CAMERA_RADIUS,
+        rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray(), radius: cameraView.current?.radius ?? CASE_CAMERA_RADIUS,
       });
+      const interruptHold = () => { if (orienting.current) pause(); };
+      viewer.current.renderer.domElement.addEventListener("pointerdown", interruptHold, true);
+      viewer.current.renderer.domElement.addEventListener("wheel", interruptHold, { capture: true, passive: true });
       const updateFrame = () => frameCallback.current?.(frameForCamera(viewer.current.camera));
       viewer.current.controls.addEventListener("change", updateFrame);
       updateFrame();
@@ -90,11 +103,6 @@ function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onP
       viewer.current = null;
     };
   }, [parts]);
-  useEffect(() => {
-    if (viewer.current && holdSignal) viewer.current.setView({
-      ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray(),
-    });
-  }, [holdSignal]);
   useEffect(() => {
     if (!playSignal) return;
     if (action === "previous" || action === "next") {
@@ -134,14 +142,13 @@ function CaseCard({
     [step, setStep] = useState(0),
     [turning, setTurning] = useState(false),
     [selectedSolution, setSelectedSolution] = useState(0),
-    [frame, setFrame] = useState(DEFAULT_CIF_FRAME),
-    [holdSignal, setHoldSignal] = useState(0);
+    [frame, setFrame] = useState(DEFAULT_CIF_FRAME);
   const presentation = useMemo(() => casePresentation(entry, definition, mode, mirrored),
     [entry, definition, mode, mirrored]);
   const { state, solutions } = presentation, selected = solutions[selectedSolution], solution = selected.moves;
   const key = `${mode}:${entry.id}:${mirrored ? "mirror" : "base"}`;
-  const previewView = useMemo(() => ({ rotation: snappedViewRotation(solutions[0].hold).toArray() }), [solutions]);
-  const snapshotKey = `${revision}:${mode}:${partialKey(partialTarget(state))}:${solutions[0].marker}`;
+  const previewView = useMemo(() => ({ rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray() }), []);
+  const snapshotKey = `${revision}:${mode}:${partialKey(partialTarget(state))}:home`;
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
@@ -171,7 +178,7 @@ function CaseCard({
     };
   }, [near, pool, snapshotKey, state, previewView]);
   const focused = active.key === key;
-  const displayFrame = focused ? frame : solutions[0].hold;
+  const displayFrame = focused && (playing || step > 0 || turning) ? frame : selected.hold;
   return (
     <article
       ref={article}
@@ -192,8 +199,8 @@ function CaseCard({
             return <button type="button" key={i} className="case-alternative"
               aria-pressed={selectedSolution === i}
               aria-label={`Solution ${i + 1}: ${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
-              onClick={() => { setSelectedSolution(i); setHoldSignal((value) => value + 1); activate(key, false); }}>
-              <span className="case-hold">{formatHold(shownHold)}</span>
+              onClick={() => { setSelectedSolution(i); activate(key, false); }}>
+              {formatHold(shownHold) !== "{U,F}" && <span className="case-hold">{formatHold(shownHold)}</span>}
               <span className="case-algorithm">{formatAlgorithm(alternative.moves, shownHold)}</span>
             </button>;
           })}
@@ -234,7 +241,6 @@ function CaseCard({
             state={state}
             solution={solution}
             hold={selected.hold}
-            holdSignal={holdSignal}
             playSignal={active.playSignal}
             action={active.action}
             onPlaying={setPlaying}
@@ -444,8 +450,8 @@ export default function CaseList({ visible }) {
             );
             return definition.mirrors ? (
               <div className="case-pair" key={`${mode}:${depth}:${entry.id}`}>
-                {card(!!definition.mirrorFirst)}
-                {card(!definition.mirrorFirst)}
+                {card(false)}
+                {card(true)}
               </div>
             ) : (
               card(false)

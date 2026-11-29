@@ -83,7 +83,6 @@ export function caseDefinitions() {
       target: arrow.firstCenter,
       firstMoves: parseScramble("R"),
       mirrors: true,
-      mirrorFirst: true,
       center: true,
     },
   };

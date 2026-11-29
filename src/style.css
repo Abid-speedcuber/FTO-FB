@@ -987,11 +987,13 @@ select:disabled {
 }
 .case-alternative {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
 }
 .case-hold {
+  flex-shrink: 0;
   font: 12px ui-monospace, monospace;
   color: var(--muted);
 }

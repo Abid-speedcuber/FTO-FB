@@ -190,7 +190,7 @@ async function main() {
       counts[depth] = records.length;
     }
     manifest.modes[mode] = { target: definition.target, goals: definition.goals, mirrors: true,
-      mirrorFirst: !!definition.mirrorFirst, center: !!definition.center,
+      center: !!definition.center,
       firstMoves: algorithmText(definition.firstMoves), counts, completionGoals: definition.goals.length };
     console.log(mode, counts);
   }

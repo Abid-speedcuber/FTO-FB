@@ -32,7 +32,6 @@ test("case seeds retain the requested physical pieces and all categories now hav
     assert.equal(manifest.modes[mode].mirrors, true);
   }
   assert.deepEqual(definitions.center.firstMoves, parseScramble("R"));
-  assert.equal(manifest.modes.center.mirrorFirst, true);
   const arrow = new Map(definitions.arrow.target);
   assert.equal(arrow.get(35), 6); // Flipped orange corner at the pictured front tip.
   assert.equal(arrow.get(25), 1); assert.equal(arrow.get(14), 2);
