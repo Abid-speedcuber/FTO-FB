@@ -54,7 +54,7 @@ export default function TrainerKeyboard({ engine, onAction, onClose, onModeChang
           engine.logicalModifiers = null;
           event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); keys.current.set(event.pointerId, code);
           const result = engine.keyDown(code, { size: 3 });
-          if (result.action) onAction(result.action);
+          if (result.action) onAction(result.action, result.binding);
           onModeChange(engine.mode.id); redraw((n) => n + 1);
         }} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}>
         <span>{engine.label(code, { size: 3 }).replace(/^Rot /, 'Rot\n')}</span>

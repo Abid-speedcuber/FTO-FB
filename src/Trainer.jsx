@@ -240,7 +240,7 @@ export default function Trainer() {
     viewer.current.setView({ ...viewer.current.view(), rotation: rotation.toArray() });
   }
   const dispatch = useRef();
-  dispatch.current = (action) => {
+  dispatch.current = (action, binding) => {
     if (!viewer.current || loading || playing) return;
     const hold = frameForCamera(viewer.current.camera), engine = keyboard.engine;
     if (action.type === 'command') {
@@ -254,7 +254,7 @@ export default function Trainer() {
       return;
     }
     if (!['move', 'rotate'].includes(action.type)) return;
-    const resolved = engine.resolve(action, { size: 3 });
+    const resolved = engine.resolve(action, { size: 3 }, binding);
     if (!resolved.valid) return;
     engine.consume();
     if (resolved.rotation) { rotate(resolved, hold); return; }
@@ -286,13 +286,14 @@ export default function Trainer() {
       if (result.handled || captured.has(event.code)) {
         captured.add(event.code); event.preventDefault(); event.stopImmediatePropagation();
       }
-      if (result.action) dispatch.current(result.action);
+      if (result.action) dispatch.current(result.action, result.binding);
       setKeyboardMode(engine.mode.id); setKeyboardRevision((n) => n + 1);
     }
     const up = (event) => {
       if (document.querySelector('dialog[open]')) { clear(); return; }
       shortcuts.delete(event.code);
       const result = engine.keyUp(event.code);
+      engine.syncModifiers(event);
       if (captured.delete(event.code) || result?.handled) { event.preventDefault(); event.stopImmediatePropagation(); }
       setKeyboardMode(engine.mode.id); setKeyboardRevision((n) => n + 1);
     };
@@ -403,7 +404,7 @@ export default function Trainer() {
         <label className="trainer-back-stickers"><input type="checkbox" checked={backStickers} onChange={(e) => { setBackStickers(e.target.checked); viewer.current?.setBackStickers(e.target.checked); }} />Back stickers</label>
       </aside>
     </div>
-    {keyboardPopup && <TrainerKeyboard engine={keyboard.engine} revision={keyboardRevision} onAction={(action) => dispatch.current(action)} onModeChange={setKeyboardMode} onClose={() => setKeyboardPopup(false)} />}
+    {keyboardPopup && <TrainerKeyboard engine={keyboard.engine} revision={keyboardRevision} onAction={(action, binding) => dispatch.current(action, binding)} onModeChange={setKeyboardMode} onClose={() => setKeyboardPopup(false)} />}
     {scrambleGuide && training && <ScrambleGuide training={training} onClose={() => setScrambleGuide(false)} />}
   </main>;
 }
