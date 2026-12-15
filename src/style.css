@@ -997,3 +997,8 @@ select:disabled {
   font: 12px ui-monospace, monospace;
   color: var(--muted);
 }
+.case-kind {
+  flex-shrink: 0;
+  font: 11px ui-monospace, monospace;
+  color: var(--muted);
+}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { generateTrainingCase, shortestTrainingSolution, trainingComplete, trainingGoals, trainingMoves, stepTraining, randomizeTrainingCase } from '../src/model/trainer.js';
 import { partialTarget, applyPartial, inverseAlgorithm, caseFrames } from '../src/model/cases.js';
-import { solved, slotKey, orbits } from '../src/model/fto.js';
+import { solved, slotKey, orbits, parseScramble } from '../src/model/fto.js';
 import { readTrainerKeyboard, SHARED_KEYBOARD_KEY } from '../src/trainer-keyboard.js';
 import { defaultConfig } from '../src/vendor/keyboard-engine.js';
 
@@ -61,6 +61,24 @@ test('completion accepts every valid goal pose, including pseudo alternatives', 
       assert.equal(trainingComplete(partialTarget(goal), definition.goals), true);
       assert.deepEqual(shortestTrainingSolution(partialTarget(goal), mode, 0), []);
     }
+  }
+});
+
+test('shorter flipped catalog alternatives cannot enter exact four-move training', async () => {
+  for (const mode of ['arrow', 'fc+1']) {
+    const entries = await rows(mode, 4), definition = trainingGoals(mode),
+      shorter = entries.find((entry) => entry.solutions.some((s) => parseScramble(s.algorithm).length < 4)),
+      exact = entries.find((entry) => {
+        if (entry.solutions.some((s) => parseScramble(s.algorithm).length < 4)) return false;
+        const first = entry.solutions[0],
+          state = applyPartial(partialTarget(definition.goals[first.goal]), inverseAlgorithm(parseScramble(first.algorithm)));
+        return !shortestTrainingSolution(state, mode, 3);
+      });
+    assert.ok(shorter && exact);
+    const training = generateTrainingCase(mode, 4, [shorter, exact], () => 0);
+    assert.equal(training.solution.length, 4);
+    const state = applyPartial(partialTarget(training.target), inverseAlgorithm(training.solution));
+    assert.equal(shortestTrainingSolution(state, mode, 3), null);
   }
 });
 

@@ -15,7 +15,7 @@ export class PuzzleViewer {
     this.onSelect = onSelect;
     this.size = 3;
     this.state = solvedState(3);
-    this.selection = null;
+    this.selection = new Set();
     this.meshes = [];
     this.scene = new THREE.Scene();
     this.bodies = [];
@@ -98,6 +98,7 @@ export class PuzzleViewer {
     });
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
+    this.render();
   }
   resize() {
     const { width, height } = this.host.getBoundingClientRect();

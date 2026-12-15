@@ -36,7 +36,7 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
     onPlaying(false);
   }
   function play() {
-    if (!viewer.current || !solution.length) return;
+    if (!viewer.current) return;
     pause();
     if (index.current >= solution.length) {
       index.current = 0;
@@ -76,6 +76,7 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
       ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray(),
     }, 437.5, () => {
       orienting.current = false;
+      if (!solution.length) { pause(); return; }
       if (playing.current) raf.current = requestAnimationFrame(tick);
     });
   }
@@ -200,10 +201,11 @@ function CaseCard({
             const shownHold = focused && selectedSolution === i ? displayFrame : alternative.hold;
             return <button type="button" key={i} className="case-alternative"
               aria-pressed={selectedSolution === i}
-              aria-label={`Solution ${i + 1}: ${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
+              aria-label={`Solution ${i + 1}: ${alternative.kind === "flipped" && !definition.pseudo ? `${alternative.moves.length} moves, flipped: ` : ""}${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
               onClick={() => { setSelectedSolution(i); activate(key, false); }}>
               {formatHold(shownHold) !== "{U,F}" && <span className="case-hold">{formatHold(shownHold)}</span>}
-              <span className="case-algorithm">{formatAlgorithm(alternative.moves, shownHold)}</span>
+              <span className="case-algorithm">{formatAlgorithm(alternative.moves, shownHold) || "Already formed"}</span>
+              {alternative.kind === "flipped" && !definition.pseudo && <span className="case-kind">{alternative.moves.length}m · flipped</span>}
             </button>;
           })}
         </div>
@@ -285,7 +287,7 @@ export default function CaseList({ visible }) {
         return r.json();
       })
       .then((data) => {
-        if (data.version !== 3) throw new Error("Case catalog is outdated. Reload to update.");
+        if (data.version !== 4) throw new Error("Case catalog is outdated. Reload to update.");
         setManifest(data);
       })
       .catch((e) => {
@@ -317,7 +319,9 @@ export default function CaseList({ visible }) {
               !Array.isArray(c.state) || !Array.isArray(c.solutions) || !c.solutions.length ||
               c.solutions.some((solution) => typeof solution.algorithm !== "string" ||
                 !Number.isInteger(solution.goal) || typeof solution.hold !== "string" ||
-                parseScramble(solution.algorithm).length !== depth),
+                !["primary", "flipped"].includes(solution.kind) ||
+                (solution.kind === "primary" ? parseScramble(solution.algorithm).length !== depth
+                  : parseScramble(solution.algorithm).length > depth)),
           )
         )
           throw new Error("Invalid case file");

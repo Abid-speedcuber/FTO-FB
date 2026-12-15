@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { PuzzleViewer } from './vendor/puzzle-viewer.js';
-import { FRAMES, frameForCamera, transformedNormal, snappedViewRotation, frameForRotationPair } from './vendor/orientation.js';
+import { FRAMES, DEFAULT_CIF_FRAME, frameForCamera, transformedNormal, snappedViewRotation, frameForRotationPair } from './vendor/orientation.js';
 import { rotationPairForMove } from './vendor/rotation-actions.js';
 import { FACES, solved, slotKey, moves, applyMove, names } from './model/fto.js';
 import { pickSurface } from './vendor/picking.js';
@@ -9,6 +9,7 @@ import { swipeCandidates, chooseSwipeMove } from './vendor/swipe.js';
 import TrainerKeyboard from './TrainerKeyboard.jsx';
 import { caseFrames } from './model/cases.js';
 import { trainingComplete } from './model/trainer.js';
+import { TrainerCaseSource } from './trainer-case-source.js';
 import { readTrainerKeyboard, SHARED_KEYBOARD_KEY } from './trainer-keyboard.js';
 import { readTrainerPointerSettings, SHARED_POINTER_SETTINGS_KEY, SHARED_SOLVE_KEY, SHARED_JOURNAL_PREFIX } from './trainer-pointer-settings.js';
 import { moveNamesForFrame } from './view-notation.js';
@@ -16,7 +17,6 @@ import { readSession, writeSession, VIEWER_SESSION_KEY } from './session.js';
 
 const slots = new Map(solved.map((s) => [slotKey(s.vertices), s.id]));
 const MODES = [['center', 'Centers'], ['arrow', 'Arrow block'], ['fc+1', 'Center+1']];
-const choose = (items) => items[Math.floor(Math.random() * items.length)];
 
 export default function Trainer() {
   const [saved] = useState(() => readSession('fto-trainer'));
@@ -34,11 +34,12 @@ export default function Trainer() {
   const [caseIndex, setCaseIndex] = useState(-1);
   const caseHistory = useRef([]), review = useRef({ frames: [], step: 0, progress: 0 });
   const [backStickers, setBackStickers] = useState(true);
-  const host = useRef(), viewer = useRef(), worker = useRef(), job = useRef(0), cache = useRef(new Map());
+  const host = useRef(), viewer = useRef(), job = useRef(0), caseSource = useRef();
+  caseSource.current ??= new TrainerCaseSource();
   const puzzle = useRef(), mask = useRef(), history = useRef([]), future = useRef([]), current = useRef();
   const raf = useRef(), queue = useRef([]), animating = useRef(false), playback = useRef(null);
   const pointerSettings = useRef({ mode: 'swipe', outerBias: 0.6, upBias: 0.6, eifUpBias: 0.6 });
-  current.current = { training, complete, revealed, loading, playing, keyboard, reviewing };
+  current.current = { training, complete, revealed, loading, playing, keyboard, reviewing, nextCase, reset };
 
   function stopAnimation() {
     cancelAnimationFrame(raf.current); queue.current = []; animating.current = false;
@@ -119,42 +120,27 @@ export default function Trainer() {
   }
   async function generateCase() {
     saveCaseCamera();
-    const id = ++job.current;
-    worker.current?.terminate(); stopAnimation();
-    setLoading(true); setError(''); setTraining(null); setComplete(false); setRevealed(false); setAttempt([]);
-    puzzle.current = null;
-    const depth = any ? 'any' : choose(depths);
-    if (depth === undefined || !colors.length) { setLoading(false); return; }
+    const id = ++job.current, source = caseSource.current, prepared = source.prepare();
+    stopAnimation(); setError('');
+    if (!prepared?.value) {
+      setLoading(!!prepared); setTraining(null); setComplete(false); setRevealed(false); setAttempt([]);
+      puzzle.current = null;
+      viewer.current?.setFrame(3, solved, new Set(), [], {
+        ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray(),
+      });
+    }
+    if (!prepared) return;
     try {
-      let entries = [];
-      if (depth !== 'any') {
-        const key = `${mode}/${Math.min(depth, 4)}`;
-        if (!cache.current.has(key)) {
-          const response = await fetch(`${import.meta.env.BASE_URL}cases/${key}.json`);
-          if (!response.ok) throw new Error('Could not load training cases. Please try again.');
-          const rows = await response.json();
-          if (!Array.isArray(rows) || !rows.length) throw new Error('This case list is empty.');
-          cache.current.set(key, rows);
-        }
-        entries = cache.current.get(key);
-      }
+      const next = prepared.value ?? await prepared.promise;
       if (job.current !== id) return;
-      const next = new Worker(new URL('./trainer.worker.js', import.meta.url), { type: 'module' });
-      worker.current = next;
-      next.onmessage = ({ data }) => {
-        if (job.current !== id) return;
-        next.terminate(); setLoading(false);
-        if (data.error) setError(data.error);
-        else {
-          const camera = viewer.current ? { ...viewer.current.view(), rotation: snappedViewRotation(choose(FRAMES)).toArray() } : null;
-          caseHistory.current.push({ training: data.case, camera });
-          setCaseIndex(caseHistory.current.length - 1); setTraining(data.case);
-          viewer.current?.setView(camera);
-        }
-      };
-      next.onerror = () => { if (job.current === id) { next.terminate(); setLoading(false); setError('Case generation failed. Please try again.'); } };
-      next.postMessage({ mode, depth, entries, colors });
-    } catch (error) { if (job.current === id) { setError(error.message); setLoading(false); } }
+      source.consume(prepared);
+      const camera = viewer.current ? { ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray() } : null;
+      caseHistory.current.push({ training: next, camera });
+      setCaseIndex(caseHistory.current.length - 1); setTraining(next); setLoading(false);
+      viewer.current?.setView(camera);
+    } catch (error) {
+      if (job.current === id) { source.discard(prepared); setError(error.message); setLoading(false); }
+    }
   }
   useEffect(() => {
     try {
@@ -199,12 +185,15 @@ export default function Trainer() {
       const update = () => setFrame(frameForCamera(viewer.current.camera));
       viewer.current.controls.addEventListener('change', update); update();
     } catch (error) { setError(`Virtual FTO unavailable: ${error.message}`); }
-    return () => { ++job.current; worker.current?.terminate(); stopAnimation(); viewer.current?.dispose(); };
+    return () => { ++job.current; caseSource.current.dispose(); stopAnimation(); viewer.current?.dispose(); };
   }, []);
   useEffect(() => {
     writeSession('fto-trainer', { mode, depths, any, hint, colors, keyboardPopup });
   }, [mode, depths, any, hint, colors, keyboardPopup]);
-  useEffect(() => { caseHistory.current = []; setCaseIndex(-1); generateCase(); }, [mode, depths, any, colors]);
+  useEffect(() => {
+    caseSource.current.configure({ mode, depths, any, colors });
+    caseHistory.current = []; setCaseIndex(-1); generateCase();
+  }, [mode, depths, any, colors]);
   useEffect(() => { if (training) reset(); }, [training]);
   useEffect(() => {
     let revision = 0;
@@ -272,8 +261,22 @@ export default function Trainer() {
     turn({ ...resolved, normal }, resolved.label);
   };
   useEffect(() => {
-    const engine = keyboard.engine, captured = new Set();
+    const engine = keyboard.engine, captured = new Set(), shortcuts = new Set();
     function down(event) {
+      const state = current.current,
+        solvedShortcut = state.complete && !state.loading && !state.playing && !state.reviewing &&
+          !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+          !event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') &&
+          (event.code === 'Space' || event.code === 'Backspace');
+      if (shortcuts.has(event.code) || solvedShortcut) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (solvedShortcut && !event.repeat && !shortcuts.has(event.code)) {
+          shortcuts.add(event.code); captured.add(event.code);
+          if (event.code === 'Space') state.nextCase();
+          else state.reset();
+        }
+        return;
+      }
       engine.syncModifiers(event);
       const result = engine.keyDown(event.code, { repeat: event.repeat, size: 3 });
       if (result.handled || captured.has(event.code)) {
@@ -283,11 +286,12 @@ export default function Trainer() {
       setKeyboardMode(engine.mode.id); setKeyboardRevision((n) => n + 1);
     }
     const up = (event) => {
+      shortcuts.delete(event.code);
       const result = engine.keyUp(event.code);
       if (captured.delete(event.code) || result?.handled) { event.preventDefault(); event.stopImmediatePropagation(); }
       setKeyboardMode(engine.mode.id); setKeyboardRevision((n) => n + 1);
     };
-    const clear = () => { engine.clear(); captured.clear(); };
+    const clear = () => { engine.clear(); captured.clear(); shortcuts.clear(); };
     window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true); window.addEventListener('blur', clear);
     return () => { clear(); window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); window.removeEventListener('blur', clear); };
   }, [keyboard]);

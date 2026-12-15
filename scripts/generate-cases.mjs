@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import {
-  caseDefinitions,
+  caseCatalogDefinitions,
   partialTarget,
   partialKey,
   stepPartial,
@@ -97,11 +97,12 @@ export function goalFrontiers(definition, maxDepth = 2) {
   return layers;
 }
 
-export function allOptimalSolutions(state, definition, depth, frontiers, preferred = null) {
+export function allOptimalSolutions(state, definition, depth, frontiers, preferred = null, kind = null) {
   const leftDepth = Math.floor(depth / 2), rightDepth = depth - leftDepth, found = new Map();
   function visit(current, path) {
     if (path.length === leftDepth) {
       for (const join of frontiers[rightDepth].get(partialKey(current)) ?? []) {
+        if (kind && definition.goalKinds[join.goal] !== kind) continue;
         const suffix = inverseAlgorithm(join.path);
         if (path.length && suffix.length && path.at(-1) >> 1 === suffix[0] >> 1) continue;
         const algorithm = [...path, ...suffix], text = algorithmText(algorithm);
@@ -122,13 +123,16 @@ export function allOptimalSolutions(state, definition, depth, frontiers, preferr
     const equivalence = commutingKey(state, algorithm);
     if (represented.has(equivalence)) return [];
     represented.add(equivalence);
-    return [{ algorithm: algorithmText(algorithm), goal,
+    return [{ algorithm: algorithmText(algorithm), goal, kind: definition.goalKinds[goal],
       hold: formatHold(solutionHold(definition.goals[goal], algorithm, definition.center ? "center" : "arrow")) }];
   });
 }
 
 export function generateCases(definition, maxDepth = 4) {
-  const start = partialTarget(definition.target), shorter = shorterDistances(definition.target, maxDepth - 1, definition.goals),
+  const primaryGoals = definition.goals.filter((_, i) => definition.pseudo || definition.goalKinds[i] === "primary"),
+    flippedGoals = definition.pseudo ? [] : definition.goals.filter((_, i) => definition.goalKinds[i] === "flipped"),
+    start = partialTarget(definition.target), shorter = shorterDistances(definition.target, maxDepth - 1, primaryGoals),
+    flippedDistances = shorterDistances(definition.target, maxDepth - 1, flippedGoals),
     mirror = caseMirror(definition), pairCache = new Map(), frontiers = goalFrontiers(definition), byDepth = {};
   const pairKey = (state) => {
     const key = partialKey(state);
@@ -148,8 +152,12 @@ export function generateCases(definition, maxDepth = 4) {
       represented.add(key);
       const path = [...node.path, move], sequence = path.map((m) => m.toString(16)).join("");
       next.push({ state, path });
-      const solutions = allOptimalSolutions(state, definition, depth, frontiers, algorithmText(inverseAlgorithm(path)));
+      const solutions = allOptimalSolutions(state, definition, depth, frontiers, algorithmText(inverseAlgorithm(path)), definition.pseudo ? null : "primary");
       if (!solutions.length) throw new Error("Case has no optimal solution");
+      if (flippedGoals.length) {
+        const flippedDepth = Math.min(depth, flippedDistances.get(partialKey(state)) ?? depth);
+        solutions.push(...allOptimalSolutions(state, definition, flippedDepth, frontiers, null, "flipped"));
+      }
       records.push({ id: `${depth}-${sequence}`, name: "", state: statePattern(state), solutions });
     }
     byDepth[depth] = records; level = next;
@@ -174,22 +182,35 @@ export function preserveOrbitEdits(previous, generated, definition) {
   }).sort((a, b) => a.order - b.order).map(({ order, ...record }) => record);
 }
 
-async function main() {
-  const definitions = caseDefinitions(), manifest = { version: 3, pageSize: 20,
-    goal: "one case per regrip/mirror orbit; all noncommuting optimal completions on any compatible face/slot", modes: {} };
+export async function generateCatalog(selectedModes = null) {
+  let existing = {};
+  if (selectedModes) {
+    try { existing = JSON.parse(await readFile(new URL("manifest.json", root), "utf8")); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  const definitions = caseCatalogDefinitions(), manifest = { version: 4, pageSize: 20,
+    goal: "ordinary lists rank fixed-triplet orientation and include shorter flipped alternatives; pseudo lists rank either orientation", modes: selectedModes ? existing.modes ?? {} : {} };
+  if (selectedModes?.some((mode) => !definitions[mode])) throw new Error("Unknown case category");
   for (const [mode, definition] of Object.entries(definitions)) {
+    if (selectedModes && !selectedModes.includes(mode)) continue;
     const { byDepth } = generateCases(definition);
     await mkdir(new URL(mode + "/", root), { recursive: true });
     const counts = {};
     for (let depth = 1; depth <= 4; depth++) {
       const url = new URL(`${mode}/${depth}.json`, root);
       let previous = [];
-      try { previous = JSON.parse(await readFile(url, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+      try { previous = JSON.parse(await readFile(url, "utf8")); } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        // Carry existing names/order into a newly introduced pseudo list.
+        if (definition.pseudo) previous = JSON.parse(await readFile(new URL(`${definition.baseMode}/${depth}.json`, root), "utf8"));
+      }
       const records = preserveOrbitEdits(previous, byDepth[depth], definition);
       await writeFile(url, "[\n" + records.map((record) => "  " + JSON.stringify(record)).join(",\n") + "\n]\n");
       counts[depth] = records.length;
     }
-    manifest.modes[mode] = { target: definition.target, goals: definition.goals, mirrors: true,
+    manifest.modes[mode] = { target: definition.target, goals: definition.goals, goalKinds: definition.goalKinds, mirrors: true,
+      baseMode: definition.baseMode, pseudo: definition.pseudo,
+      ...(!definition.pseudo && definition.displayTarget ? { displayTarget: definition.displayTarget } : {}),
       center: !!definition.center,
       firstMoves: algorithmText(definition.firstMoves), counts, completionGoals: definition.goals.length };
     console.log(mode, counts);
@@ -197,4 +218,4 @@ async function main() {
   manifest.revision = createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 12);
   await writeFile(new URL("manifest.json", root), JSON.stringify(manifest, null, 2) + "\n");
 }
-if (process.argv[1] && new URL(process.argv[1], "file://").href === import.meta.url) await main();
+if (process.argv[1] && new URL(process.argv[1], "file://").href === import.meta.url) await generateCatalog();

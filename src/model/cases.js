@@ -11,7 +11,9 @@ import {
 } from "./fto.js";
 export const CASE_MODES = [
   { id: "arrow", label: "Arrow block" },
+  { id: "pseudo-arrow", label: "Pseudo arrow block" },
   { id: "fc+1", label: "FC+1" },
+  { id: "pseudo-fc+1", label: "Pseudo FC+1" },
   { id: "center", label: "Center" },
 ];
 export function inverseAlgorithm(algorithm) {
@@ -32,7 +34,12 @@ export const algorithmText = (algorithm) =>
   algorithm.map((m) => moves[m].name).join(" ");
 export function caseDefinitions() {
   const pieces = physicalGroups(),
-    centers = new Set(pieces.filter((g) => g.length === 1).flat());
+    centers = new Set(pieces.filter((g) => g.length === 1).flat()),
+    corners = new Set(pieces.filter((g) => g.length === 4).flat());
+  const tripletFacing = (pattern) => {
+    const front = Math.floor(pattern.find(([slot, color]) => color === 0 && centers.has(slot))[0] / 9);
+    return pattern.find(([slot]) => corners.has(slot) && Math.floor(slot / 9) === front)[1];
+  };
   const arrow = goalsFor(0, "pseudo-arrow").find((v) => {
     const face = v.shapeFirst.find(([s, c]) => c === 0 && centers.has(s));
     if (Math.floor(face[0] / 9) !== 3) return false;
@@ -71,11 +78,13 @@ export function caseDefinitions() {
   const definitions = {
     arrow: {
       target: arrow.first,
+      displayTarget: arrow.shapeFirst,
       firstMoves: parseScramble("R R' L L' U U'"),
       mirrors: true,
     },
     "fc+1": {
       target: fc.first,
+      displayTarget: fc.shapeFirst,
       firstMoves: parseScramble("R R' L L' D D' U U'"),
       mirrors: true,
     },
@@ -131,8 +140,19 @@ export function caseDefinitions() {
         seen.add(key);
         return true;
       });
+    // The pictured triplet pose defines the ordinary target. Turning that
+    // triplet over is a separate pseudo completion, regardless of face/slot.
+    definition.goalKinds = definition.goals.map((goal) => mode === "center" ||
+      tripletFacing(goal) === tripletFacing(definition.target) ? "primary" : "flipped");
   }
   return definitions;
+}
+export function caseCatalogDefinitions() {
+  const definitions = caseDefinitions();
+  return Object.fromEntries(CASE_MODES.map(({ id }) => {
+    const pseudo = id.startsWith("pseudo-"), baseMode = pseudo ? id.slice(7) : id;
+    return [id, { ...definitions[baseMode], baseMode, pseudo }];
+  }));
 }
 export function partialTarget(target) {
   const state = new Uint8Array(72);

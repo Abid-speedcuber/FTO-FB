@@ -92,6 +92,10 @@ export function randomizeTrainingCase(mode, solution, random = Math.random, colo
 export function generateTrainingCase(mode, depth, entries, random = Math.random, colors = [0]) {
   if (!colors.length || colors.some((c) => !Number.isInteger(c) || c < 0 || c > 7)) throw new Error('Select a color.');
   const definition = trainingGoals(mode);
+  // Trainer still accepts pseudo finishes: a catalog four-mover with a
+  // three-move flipped alternative must not become a four-move training case.
+  const candidates = depth === 'any' ? entries : entries.filter((entry) => entry.solutions.every((alternative) =>
+    parseScramble(typeof alternative === 'string' ? alternative : alternative.algorithm).length >= Math.min(depth, 4)));
   for (let attempt = 0; attempt < 500; attempt++) {
     let solution, target = definition.target;
     if (depth === 'any') {
@@ -103,7 +107,8 @@ export function generateTrainingCase(mode, depth, entries, random = Math.random,
       }
       solution = inverseAlgorithm(scramble);
     } else {
-      const entry = pick(entries, random), alternative = pick(entry.solutions, random);
+      if (!candidates.length) throw new Error('No cases at this depth. Try another move length.');
+      const entry = pick(candidates, random), alternative = pick(entry.solutions, random);
       solution = parseScramble(typeof alternative === 'string' ? alternative : alternative.algorithm);
       if (typeof alternative !== 'string') target = definition.goals[alternative.goal];
       if (definition.mirrors && random() < 0.5) {

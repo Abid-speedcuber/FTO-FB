@@ -21,7 +21,7 @@ for (const mode of Object.keys(definitions)) {
 }
 
 test("case seeds retain the requested physical pieces and all categories now have mirrors", () => {
-  assert.equal(manifest.version, 3);
+  assert.equal(manifest.version, 4);
   for (const [mode, definition] of Object.entries(definitions)) {
     const mask = new Set(definition.target.map(([slot]) => slot));
     const pieces = physicalGroups().filter((piece) => piece.some((slot) => mask.has(slot)));
@@ -29,6 +29,18 @@ test("case seeds retain the requested physical pieces and all categories now hav
     assert.ok(pieces.every((piece) => piece.every((slot) => mask.has(slot))));
     assert.equal(definition.target.length, mode === "arrow" ? 11 : mode === "fc+1" ? 15 : 9);
     assert.equal(definition.goals.length, mode === "arrow" ? 24 : mode === "fc+1" ? 72 : 12);
+    assert.equal(definition.goalKinds.filter((kind) => kind === "primary").length,
+      mode === "arrow" ? 12 : mode === "fc+1" ? 36 : 12);
+    assert.deepEqual(manifest.modes[mode].goalKinds, definition.goalKinds);
+    if (mode !== "center") {
+      const centers = new Set(physicalGroups().filter((piece) => piece.length === 1).flat()),
+        corners = new Set(physicalGroups().filter((piece) => piece.length === 4).flat());
+      definition.goals.forEach((goal, i) => {
+        const front = Math.floor(goal.find(([slot, color]) => centers.has(slot) && color === 0)[0] / 9),
+          frontCorner = goal.find(([slot]) => corners.has(slot) && Math.floor(slot / 9) === front)[1];
+        assert.equal(frontCorner, definition.goalKinds[i] === "primary" ? 6 : 0);
+      });
+    }
     assert.equal(manifest.modes[mode].mirrors, true);
   }
   assert.deepEqual(definitions.center.firstMoves, parseScramble("R"));
@@ -40,9 +52,14 @@ test("case seeds retain the requested physical pieces and all categories now hav
 test("rotation and piece-role mirror symmetries commute with actual turns and preserve goals", () => {
   for (const [mode, definition] of Object.entries(definitions)) {
     const state = applyPartial(partialTarget(definition.target), parseScramble("R U B' L")), mirror = caseMirror(definition);
-    const goalKeys = new Set(definition.goals.map((goal) => partialKey(partialTarget(goal))));
+    const goalKeys = new Set(definition.goals.map((goal) => partialKey(partialTarget(goal)))),
+      goalKinds = new Map(definition.goals.map((goal, i) => [partialKey(partialTarget(goal)), definition.goalKinds[i]]));
     assert.equal(partialKey(mirror(mirror(state))), partialKey(state));
-    for (const goal of definition.goals) assert.ok(goalKeys.has(partialKey(mirror(partialTarget(goal)))));
+    for (const goal of definition.goals) {
+      const key = partialKey(partialTarget(goal)), reflected = partialKey(mirror(partialTarget(goal)));
+      assert.ok(goalKeys.has(reflected));
+      assert.equal(goalKinds.get(reflected), goalKinds.get(key), "mirrors preserve ordinary versus flipped goals");
+    }
     for (let move = 0; move < 16; move++) {
       assert.equal(partialKey(mirror(stepPartial(state, move))),
         partialKey(stepPartial(mirror(state), mirrorAlgorithm([move])[0])));
@@ -59,7 +76,10 @@ test("rotation and piece-role mirror symmetries commute with actual turns and pr
 test("catalog has no rotated/mirrored duplicates and every alternative solves its explicit case optimally", () => {
   let otherFace = 0, nonDefaultHold = 0;
   for (const [mode, definition] of Object.entries(definitions)) {
-    const shorter = shorterDistances(definition.target, 3, definition.goals), seen = new Set(), mirror = caseMirror(definition);
+    const primaryGoals = definition.goals.filter((_, i) => definition.goalKinds[i] === "primary"),
+      flippedGoals = definition.goals.filter((_, i) => definition.goalKinds[i] === "flipped"),
+      shorter = shorterDistances(definition.target, 3, primaryGoals),
+      flipped = shorterDistances(definition.target, 3, flippedGoals), seen = new Set(), mirror = caseMirror(definition);
     for (let depth = 1; depth <= 4; depth++) {
       const records = catalog[mode][depth];
       assert.equal(records.length, manifest.modes[mode].counts[depth]);
@@ -69,9 +89,13 @@ test("catalog has no rotated/mirrored duplicates and every alternative solves it
         assert.ok(!seen.has(key), `duplicate ${mode} ${entry.id}`); seen.add(key);
         assert.ok((shorter.get(partialKey(state)) ?? Infinity) >= depth);
         assert.ok(entry.solutions.length);
+        assert.equal(entry.solutions[0].kind, "primary");
+        if ((flipped.get(partialKey(state)) ?? Infinity) <= depth)
+          assert.ok(entry.solutions.some((solution) => solution.kind === "flipped"));
         for (const solution of entry.solutions) {
           const algorithm = parseScramble(solution.algorithm), goal = definition.goals[solution.goal];
-          assert.equal(algorithm.length, depth);
+          assert.equal(solution.kind, definition.goalKinds[solution.goal]);
+          assert.equal(algorithm.length, solution.kind === "primary" ? depth : Math.min(depth, flipped.get(partialKey(state)) ?? depth));
           assert.equal(partialKey(applyPartial(state, algorithm)), partialKey(partialTarget(goal)));
           const equivalence = commutingKey(state, algorithm);
           assert.ok(!equivalent.has(equivalence)); equivalent.add(equivalence);
@@ -108,14 +132,22 @@ function independentSolutions(state, goals, depth) {
   visit(state, []); return found;
 }
 
-test("all shortest alternatives to any face match independent forward enumeration", () => {
+test("ordinary shortest solutions and equal-or-shorter flipped alternatives match independent forward enumeration", () => {
   for (const [mode, definition] of Object.entries(definitions)) for (let depth = 1; depth <= 4; depth++) {
     const records = catalog[mode][depth], samples = depth <= 2 ? records : [records[0], records.at(-1),
-      records.reduce((best, entry) => entry.solutions.length > best.solutions.length ? entry : best)];
-    for (const entry of samples) {
+      records.reduce((best, entry) => entry.solutions.length > best.solutions.length ? entry : best),
+      records.find((entry) => entry.solutions.some((s) => parseScramble(s.algorithm).length < depth))].filter(Boolean);
+    for (const entry of samples) for (const kind of ["primary", "flipped"]) {
+      const goals = definition.goals.filter((_, i) => definition.goalKinds[i] === kind);
+      if (!goals.length) continue;
       const state = partialTarget(entry.state);
-      assert.deepEqual(new Set(entry.solutions.map((solution) => commutingKey(state, parseScramble(solution.algorithm)))),
-        independentSolutions(state, definition.goals, depth), `${mode} ${entry.id}`);
+      let expected;
+      for (let n = kind === "primary" ? depth : 0; n <= depth; n++) {
+        expected = independentSolutions(state, goals, n);
+        if (expected.size) break;
+      }
+      assert.deepEqual(new Set(entry.solutions.filter((s) => s.kind === kind)
+        .map((solution) => commutingKey(state, parseScramble(solution.algorithm)))), expected, `${mode} ${entry.id} ${kind}`);
     }
   }
 });
@@ -181,12 +213,15 @@ test("regeneration merges rotated names while retaining edited file order", () =
   assert.deepEqual(merged.map((entry) => entry.name), ["Recognizable / Alias", "Other"]);
 });
 
-test("shorter completions and commuting-only alternatives remain excluded", () => {
+test("shorter flipped completions stay on ordinary-depth cards; commuting-only alternatives remain excluded", () => {
   const definition = definitions.arrow, state = applyPartial(partialTarget(definition.target), parseScramble("U F'")),
     shorter = shorterDistances(definition.target, 3, definition.goals), mirror = caseMirror(definition);
   assert.equal(shorter.get(partialKey(state)), 1);
   const key = casePairKey(state, definition, mirror);
-  assert.ok(!catalog.arrow[2].some((entry) => casePairKey(partialTarget(entry.state), definition, mirror) === key));
+  const entry = catalog.arrow[2].find((entry) => casePairKey(partialTarget(entry.state), definition, mirror) === key);
+  assert.ok(entry, "the ordinary two-mover must survive a one-move flipped finish");
+  assert.ok(entry.solutions.some((solution) => solution.kind === "primary" && parseScramble(solution.algorithm).length === 2));
+  assert.ok(entry.solutions.some((solution) => solution.kind === "flipped" && parseScramble(solution.algorithm).length === 1));
   const start = applyPartial(partialTarget(definition.target), inverseAlgorithm(parseScramble("B' F' R'")));
   assert.equal(commutingKey(start, parseScramble("B' F' R'")), commutingKey(start, parseScramble("F' B' R'")));
 });
