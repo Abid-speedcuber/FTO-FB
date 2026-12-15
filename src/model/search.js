@@ -297,15 +297,20 @@ function searchProjections(
     minDepth = 0,
     maxDepth = Infinity,
     firstSolution = false,
+    timeLimitMs = Infinity,
+    initialLastFace = -1,
   } = {},
 ) {
   let nodes = 0,
     count = 0;
+  const deadline = timeLimitMs === Infinity ? Infinity : performance.now() + timeLimitMs;
   const path = [],
     frames = Array.from({ length: 128 }, () => new Uint32Array(graphs.length));
   function visit(s, remaining, last, level) {
     nodes++;
     if (nodes > maxNodes) throw new Error("Search node limit reached");
+    if (deadline !== Infinity && ((nodes & 1023) === 1) && performance.now() >= deadline)
+      throw Object.assign(new Error("Search time limit reached"), { code: "SEARCH_TIMEOUT" });
     if ((nodes & 262143) === 0) onProgress({ depth, nodes, count });
     if (bound(s) > remaining) return;
     if (!remaining) {
@@ -331,11 +336,13 @@ function searchProjections(
   let depth = Math.max(minDepth, bound(start));
   for (; depth <= maxDepth; depth++) {
     onProgress({ depth, nodes, count });
-    visit(start, depth, -1, 0);
+    visit(start, depth, initialLastFace, 0);
     if (count) return { depth, nodes, count };
   }
   return { depth: null, nodes, count: 0 };
 }
+
+export { searchProjections, distances as projectionDistances };
 
 export function solve(t, scramble, options = {}) {
   function goal(s) {

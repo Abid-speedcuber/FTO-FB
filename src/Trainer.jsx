@@ -7,6 +7,7 @@ import { FACES, solved, slotKey, moves, applyMove, names } from './model/fto.js'
 import { pickSurface } from './vendor/picking.js';
 import { swipeCandidates, chooseSwipeMove } from './vendor/swipe.js';
 import TrainerKeyboard from './TrainerKeyboard.jsx';
+import ScrambleGuide from './ScrambleGuide.jsx';
 import { caseFrames } from './model/cases.js';
 import { trainingComplete } from './model/trainer.js';
 import { TrainerCaseSource } from './trainer-case-source.js';
@@ -16,7 +17,7 @@ import { moveNamesForFrame } from './view-notation.js';
 import { readSession, writeSession, VIEWER_SESSION_KEY } from './session.js';
 
 const slots = new Map(solved.map((s) => [slotKey(s.vertices), s.id]));
-const MODES = [['center', 'Centers'], ['arrow', 'Arrow block'], ['fc+1', 'Center+1']];
+const MODES = [['center', 'Centers'], ['arrow', 'Arrow block'], ['pseudo-arrow', 'Pseudo arrow block'], ['fc+1', 'FC+1'], ['pseudo-fc+1', 'Pseudo FC+1']];
 
 export default function Trainer() {
   const [saved] = useState(() => readSession('fto-trainer'));
@@ -29,6 +30,7 @@ export default function Trainer() {
   const [keyboardMode, setKeyboardMode] = useState(keyboard.engine.mode.id), [frame, setFrame] = useState(FRAMES[0]);
   const [colors, setColors] = useState(() => Array.isArray(saved?.colors) ? saved.colors.filter((c) => Number.isInteger(c) && c >= 0 && c < 8).slice(0, 2) : [0]);
   const [keyboardPopup, setKeyboardPopup] = useState(saved?.keyboardPopup === true);
+  const [scrambleGuide, setScrambleGuide] = useState(false);
   const [keyboardRevision, setKeyboardRevision] = useState(0);
   const [reviewing, setReviewing] = useState(false), [reviewStep, setReviewStep] = useState(0);
   const [caseIndex, setCaseIndex] = useState(-1);
@@ -263,6 +265,8 @@ export default function Trainer() {
   useEffect(() => {
     const engine = keyboard.engine, captured = new Set(), shortcuts = new Set();
     function down(event) {
+      if (document.querySelector('dialog[open]') ||
+          (event.target?.closest?.('.trainer-scramble') && ['Space', 'Enter'].includes(event.code))) { clear(); return; }
       const state = current.current,
         solvedShortcut = state.complete && !state.loading && !state.playing && !state.reviewing &&
           !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
@@ -286,6 +290,7 @@ export default function Trainer() {
       setKeyboardMode(engine.mode.id); setKeyboardRevision((n) => n + 1);
     }
     const up = (event) => {
+      if (document.querySelector('dialog[open]')) { clear(); return; }
       shortcuts.delete(event.code);
       const result = engine.keyUp(event.code);
       if (captured.delete(event.code) || result?.handled) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -344,13 +349,24 @@ export default function Trainer() {
     </select></label></div>
     <div className="trainer-layout">
       <section className="trainer-puzzle" aria-label="Training puzzle">
-        <div className="stage-head"><label className="back-stickers"><input type="checkbox" checked={backStickers} onChange={(e) => { setBackStickers(e.target.checked); viewer.current?.setBackStickers(e.target.checked); }} />Back stickers</label><span>{keyboard.engine.mode.name} keyboard</span></div>
+        <div className="trainer-scramble-row">
+          <button type="button" className="trainer-scramble" aria-label="Physical cube scramble"
+            aria-haspopup="dialog" title="How to use this scramble" disabled={!training?.scramble?.length}
+            onClick={() => {
+              stopAnimation(); keyboard.engine.clear();
+              if (!reviewing && puzzle.current) viewer.current?.setPuzzle(3, puzzle.current, mask.current);
+              setScrambleGuide(true);
+            }}>
+            {training?.scramble?.map((move) => moves[move].name).join(' ') ?? ''}
+          </button>
+        </div>
         <div className="trainer-stage" ref={host} />
         <div className="trainer-status" role="status" aria-live="polite">
           {loading ? 'Preparing…' : !colors.length ? 'Select a color.' : !depths.length && !any ? 'Select a move length.' : reviewing ? '' : complete ? 'Solved!' : training ? (over ? 'Move limit exceeded.' : hint ? `Find a solution in ${training.solution.length} moves.` : '') : ''}
         </div>
         {error && <p className="error" role="alert">{error} <button onClick={nextCase}>Try again</button></p>}
         {keyboard.warning && <p role="alert">{keyboard.warning}</p>}
+        <div className="trainer-keyboard-name">{keyboard.engine.mode.name} keyboard</div>
         <div className="trainer-attempt" hidden={reviewing}><span>{attempt.length} {attempt.length === 1 ? 'move' : 'moves'}{hint && training?.limit ? ` / ${training.limit}` : ''}</span><code>{attempt.join(' ')}</code></div>
         <div className="trainer-actions">
           <button disabled={!attempt.length || playing || loading || reviewing} onClick={() => turn(null, '', 'undo')}>Undo</button>
@@ -384,8 +400,10 @@ export default function Trainer() {
           </label>)}</div>
         </fieldset>
         <label className="trainer-keyboard-toggle"><input type="checkbox" checked={keyboardPopup} onChange={(e) => setKeyboardPopup(e.target.checked)} />Toggle keyboard popup</label>
+        <label className="trainer-back-stickers"><input type="checkbox" checked={backStickers} onChange={(e) => { setBackStickers(e.target.checked); viewer.current?.setBackStickers(e.target.checked); }} />Back stickers</label>
       </aside>
     </div>
     {keyboardPopup && <TrainerKeyboard engine={keyboard.engine} revision={keyboardRevision} onAction={(action) => dispatch.current(action)} onModeChange={setKeyboardMode} onClose={() => setKeyboardPopup(false)} />}
+    {scrambleGuide && training && <ScrambleGuide training={training} onClose={() => setScrambleGuide(false)} />}
   </main>;
 }

@@ -196,3 +196,17 @@ export function casePlayback(pattern, algorithm) {
   for (const move of algorithm) { state = applyMove(state, moves[move]); frames.push(state); }
   return { frames, mask };
 }
+
+
+export function caseDisplayTransform(definition) {
+  if (definition.pseudo || !definition.displayTarget) return (pattern) => pattern;
+  const target = new Map(definition.displayTarget), palette = new Map(),
+    pieceKinds = new Map(physicalGroups().flatMap((piece) => piece.map((slot) => [slot, piece.length])));
+  for (const [slot, color] of definition.target) {
+    const key = `${pieceKinds.get(slot)}:${color}`, paint = target.get(slot);
+    if (paint === undefined || (palette.has(key) && palette.get(key) !== paint))
+      throw new Error("Case has no consistent ordinary triplet palette");
+    palette.set(key, paint);
+  }
+  return (pattern) => pattern.map(([slot, color]) => [slot, palette.get(`${pieceKinds.get(slot)}:${color}`)]);
+}

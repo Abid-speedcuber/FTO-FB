@@ -5,7 +5,7 @@ import { partialTarget, partialKey, applyPartial, stepPartial, inverseAlgorithm 
 import { parseScramble } from '../src/model/fto.js';
 
 test('Trainer shares the solver search and returns shortest shallow routes using only defined pieces', () => {
-  for (const mode of ['center', 'arrow', 'fc+1']) {
+  for (const mode of ['center', 'arrow', 'pseudo-arrow', 'fc+1', 'pseudo-fc+1']) {
     const definition = trainingGoals(mode);
     for (const scramble of [[], parseScramble("R U' L"), parseScramble("BR F R'")]) {
       const initial = applyPartial(partialTarget(definition.target), scramble);
@@ -28,7 +28,7 @@ test('Trainer shares the solver search and returns shortest shallow routes using
 
 test('long random scrambles receive actual solver plans without changing the case', () => {
   const scramble = parseScramble("R U' L BR D F' B BL R' U F L' D BR' BL U' R B' F D' L BL' U R' F");
-  for (const mode of ['center', 'arrow', 'fc+1']) {
+  for (const mode of ['center', 'arrow', 'pseudo-arrow', 'fc+1', 'pseudo-fc+1']) {
     const definition = trainingGoals(mode), initial = applyPartial(partialTarget(definition.target), scramble);
     const solution = planTrainingSolution(mode, initial, scramble.length);
     assert.ok(solution.moves.length < scramble.length);

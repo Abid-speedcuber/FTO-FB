@@ -1,8 +1,9 @@
-import { caseDefinitions, partialTarget, partialKey, applyPartial, inverseAlgorithm, mirrorAlgorithm } from './cases.js';
+import { caseCatalogDefinitions, caseDisplayTransform, partialTarget, partialKey, applyPartial, inverseAlgorithm, mirrorAlgorithm } from './cases.js';
 import { caseMirror, statePattern } from './case-symmetry.js';
-import { permutations, parseScramble, solved, moves, applyMove, slotKey, orbits } from './fto.js';
+import { permutations, parseScramble, solved, moves, applyMove, slotKey, orbits, physicalGroups } from './fto.js';
 import { preparePartial, solvePartial } from './search.js';
 import { builtinPatterns } from './solve-phases.js';
+import { generatePhysicalScramble } from './physical-scramble.js';
 
 const caches = new Map();
 // Check the same single-turn actions offered by the virtual puzzle, including
@@ -22,13 +23,25 @@ const orbitColors = new Map(orbits.flatMap((orbit) => {
   return orbit.map((slot) => [slot, colors]);
 }));
 const pick = (items, random) => items[Math.floor(random() * items.length)];
+const centerSlots = new Set(physicalGroups().filter((piece) => piece.length === 1).flat()),
+  edgeSlots = new Set(physicalGroups().filter((piece) => piece.length === 2).flat());
+function matchingTriplet(pattern) {
+  const edges = new Map(pattern.filter(([slot, color]) => edgeSlots.has(slot) && color !== 0)
+    .map(([slot, color]) => [Math.floor(slot / 9), color]));
+  return pattern.every(([slot, color]) => !centerSlots.has(slot) || color === 0 || edges.get(Math.floor(slot / 9)) === color);
+}
 
 // Two turns out from every legal completion. Meeting this frontier from the
 // scramble proves an optimum without building the enormous depth-four graph.
 export function trainingGoals(mode) {
   if (caches.has(mode)) return caches.get(mode);
-  const definition = caseDefinitions()[mode];
-  if (!definition) throw new Error('Unknown training mode');
+  const catalog = caseCatalogDefinitions()[mode];
+  if (!catalog) throw new Error('Unknown training mode');
+  const paint = caseDisplayTransform(catalog), catalogGoals = catalog.goals.map(paint),
+    allowed = new Set(catalogGoals.flatMap((goal, i) => catalog.pseudo ||
+      (catalog.goalKinds[i] === 'primary' && matchingTriplet(goal)) ? [i] : [])),
+    definition = { ...catalog, target: paint(catalog.target), catalogGoals,
+      allowed, goals: catalogGoals.filter((_, i) => allowed.has(i)) };
   const reverse = new Map(), queue = [];
   for (const goal of definition.goals) {
     const state = partialTarget(goal), key = partialKey(state);
@@ -70,32 +83,56 @@ export function shortestTrainingSolution(state, mode, maxDepth = 5) {
   return null;
 }
 
-export function randomizeTrainingCase(mode, solution, random = Math.random, colors = [0], target) {
+export function randomizeTrainingCase(mode, solution, random = Math.random, colors = [0], target, physical = null) {
   const definition = trainingGoals(mode), rotations = builtinPatterns().g.permutations;
   const color = pick(colors, random);
-  const paletteRotation = pick(rotations.filter((r) => solved[r[0]].color === color), random);
+  const palettes = rotations.filter((r) => solved[r[0]].color === color);
+  // Physical scrambles need a repeatable starting color arrangement. In
+  // particular, white training always starts with the pictured red/purple edges.
+  const paletteRotation = physical
+    ? (color === 0 ? palettes.find((r) => r.every((slot, i) => slot === i)) : palettes[0])
+    : pick(palettes, random);
   const palette = Array.from({ length: 8 }, (_, color) => solved[paletteRotation[color * 9]].color);
   const seedTarget = target ?? definition.target;
   const rotation = pick(rotations.filter((r) => seedTarget.every(([slot, c]) =>
-    orbitColors.get(r[slot]).has(palette[c]))), random);
+    orbitColors.get(r[slot]).has(physical ? c : palette[c]))), random);
   const transform = (target) => target.map(([slot, color]) => [rotation[slot], palette[color]]);
   const moveMap = permutations.map((p) => permutations.findIndex((q) =>
     p.every((slot, i) => q[rotation[i]] === rotation[slot])));
+  let scramble;
+  if (physical) {
+    // Choose the displayed pose first, then scramble directly into that pose
+    // from the fixed F/L/R setup. No post-scramble regrip is necessary.
+    const state = new Uint8Array(72);
+    physical.state.forEach((paint, slot) => { state[rotation[slot]] = paint; });
+    scramble = generatePhysicalScramble(physical.source, state, { random });
+  }
   return {
     mode, color,
     target: transform(seedTarget),
     goals: definition.goals.map(transform),
     solution: solution.map((m) => moveMap[m]),
+    ...(scramble ? {
+      scramble: scramble.moves,
+      scrambleIntended: scramble.source.map(([slot, paint]) => [slot, palette[paint]]),
+      scramblePairs: scramble.pairs.map((pair) => ({ ...pair, color: palette[pair.color] })),
+      scramblePalette: palette,
+    } : {}),
   };
 }
 
-export function generateTrainingCase(mode, depth, entries, random = Math.random, colors = [0]) {
+export function generateTrainingCase(mode, depth, entries, random = Math.random, colors = [0], { includeScramble = false } = {}) {
   if (!colors.length || colors.some((c) => !Number.isInteger(c) || c < 0 || c > 7)) throw new Error('Select a color.');
   const definition = trainingGoals(mode);
-  // Trainer still accepts pseudo finishes: a catalog four-mover with a
-  // three-move flipped alternative must not become a four-move training case.
-  const candidates = depth === 'any' ? entries : entries.filter((entry) => entry.solutions.every((alternative) =>
-    parseScramble(typeof alternative === 'string' ? alternative : alternative.algorithm).length >= Math.min(depth, 4)));
+  const alternatives = (entry) => entry.solutions.filter((alternative) =>
+    typeof alternative === 'string' || definition.allowed.has(alternative.goal));
+  // Ordinary and pseudo exercises use their own completion rules. A shorter
+  // flipped alternative only disqualifies a case from an exact-depth pseudo drill.
+  const candidates = depth === 'any' ? entries : entries.filter((entry) => {
+    const eligible = alternatives(entry);
+    return eligible.length && eligible.every((alternative) =>
+      parseScramble(typeof alternative === 'string' ? alternative : alternative.algorithm).length >= Math.min(depth, 4));
+  });
   for (let attempt = 0; attempt < 500; attempt++) {
     let solution, target = definition.target;
     if (depth === 'any') {
@@ -108,9 +145,9 @@ export function generateTrainingCase(mode, depth, entries, random = Math.random,
       solution = inverseAlgorithm(scramble);
     } else {
       if (!candidates.length) throw new Error('No cases at this depth. Try another move length.');
-      const entry = pick(candidates, random), alternative = pick(entry.solutions, random);
+      const entry = pick(candidates, random), alternative = pick(alternatives(entry), random);
       solution = parseScramble(typeof alternative === 'string' ? alternative : alternative.algorithm);
-      if (typeof alternative !== 'string') target = definition.goals[alternative.goal];
+      if (typeof alternative !== 'string') target = definition.catalogGoals[alternative.goal];
       if (definition.mirrors && random() < 0.5) {
         solution = mirrorAlgorithm(solution);
         target = statePattern(caseMirror(definition)(partialTarget(target)));
@@ -128,7 +165,8 @@ export function generateTrainingCase(mode, depth, entries, random = Math.random,
       const planned = planTrainingSolution(mode, state, solution.length);
       solution = planned.moves; target = planned.target.first;
     }
-    return { ...randomizeTrainingCase(mode, solution, random, colors, target), limit: depth === 'any' ? null : depth,
+    const physical = includeScramble ? { source: definition.target, state } : null;
+    return { ...randomizeTrainingCase(mode, solution, random, colors, target, physical), limit: depth === 'any' ? null : depth,
       source: depth === 'any' ? 'Random scramble' : depth === 5 ? 'Generated five-mover' : 'Case list' };
   }
   throw new Error('Could not generate this depth. Try another case.');

@@ -4,8 +4,7 @@ const cancelled = () => Object.assign(new Error('Case preparation cancelled.'), 
 export class TrainerCaseSource {
   constructor({ createWorker = () => new Worker(new URL('./trainer.worker.js', import.meta.url), { type: 'module' }),
     loadEntries = async (mode, depth, signal) => {
-      const catalogMode = mode === 'center' ? mode : `pseudo-${mode}`;
-      const response = await fetch(`${import.meta.env.BASE_URL}cases/${catalogMode}/${Math.min(depth, 4)}.json`, { signal });
+      const response = await fetch(`${import.meta.env.BASE_URL}cases/${mode}/${Math.min(depth, 4)}.json`, { signal });
       if (!response.ok) throw new Error('Could not load training cases. Please try again.');
       const rows = await response.json();
       if (!Array.isArray(rows) || !rows.length) throw new Error('This case list is empty.');

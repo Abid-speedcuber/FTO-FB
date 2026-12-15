@@ -14,7 +14,7 @@ const rows = (mode, depth) => readFile(new URL(`../public/cases/${mode}/${depth}
 
 test('3/4/5 movers have the promised optimum, and randomized cases solve with their own pieces', async () => {
   const slots = new Map(solved.map((s) => [slotKey(s.vertices), s.id]));
-  for (const mode of ['center', 'arrow', 'fc+1']) {
+  for (const mode of ['center', 'arrow', 'pseudo-arrow', 'fc+1', 'pseudo-fc+1']) {
     for (const depth of [3, 4, 5]) {
       const entries = await rows(mode, Math.min(depth, 4));
       const c = generateTrainingCase(mode, depth, entries, randomSeed(depth * 57));
@@ -54,7 +54,7 @@ test('3/4/5 movers have the promised optimum, and randomized cases solve with th
 });
 
 test('completion accepts every valid goal pose, including pseudo alternatives', () => {
-  for (const mode of ['center', 'arrow', 'fc+1']) {
+  for (const mode of ['center', 'arrow', 'pseudo-arrow', 'fc+1', 'pseudo-fc+1']) {
     const definition = trainingGoals(mode);
     assert.ok(definition.goals.length > 1);
     for (const goal of definition.goals) {
@@ -64,27 +64,37 @@ test('completion accepts every valid goal pose, including pseudo alternatives', 
   }
 });
 
-test('shorter flipped catalog alternatives cannot enter exact four-move training', async () => {
+test('ordinary FC+1 requires the matching slot as well as the correct triplet orientation', () => {
+  assert.equal(trainingGoals('fc+1').goals.length, 12);
+  assert.equal(trainingGoals('pseudo-fc+1').goals.length, 72);
+  assert.equal(trainingGoals('arrow').goals.length, 12);
+  assert.equal(trainingGoals('pseudo-arrow').goals.length, 24);
+});
+
+test('pseudo drills exclude shorter flipped finishes while ordinary drills retain ordinary four-movers', async () => {
   for (const mode of ['arrow', 'fc+1']) {
-    const entries = await rows(mode, 4), definition = trainingGoals(mode),
-      shorter = entries.find((entry) => entry.solutions.some((s) => parseScramble(s.algorithm).length < 4)),
-      exact = entries.find((entry) => {
-        if (entry.solutions.some((s) => parseScramble(s.algorithm).length < 4)) return false;
-        const first = entry.solutions[0],
-          state = applyPartial(partialTarget(definition.goals[first.goal]), inverseAlgorithm(parseScramble(first.algorithm)));
-        return !shortestTrainingSolution(state, mode, 3);
-      });
+    const entries = await rows(mode, 4), pseudoMode = `pseudo-${mode}`,
+      pseudo = trainingGoals(pseudoMode), ordinary = trainingGoals(mode),
+      stateFor = (entry, definition) => {
+        const first = entry.solutions.find((s) => s.kind === 'primary');
+        return applyPartial(partialTarget(definition.catalogGoals[first.goal]), inverseAlgorithm(parseScramble(first.algorithm)));
+      },
+      shorter = entries.find((entry) => entry.solutions.some((s) => parseScramble(s.algorithm).length < 4) &&
+        !shortestTrainingSolution(stateFor(entry, ordinary), mode, 3)),
+      exact = entries.find((entry) => entry.solutions.every((s) => parseScramble(s.algorithm).length === 4) &&
+        !shortestTrainingSolution(stateFor(entry, pseudo), pseudoMode, 3));
     assert.ok(shorter && exact);
-    const training = generateTrainingCase(mode, 4, [shorter, exact], () => 0);
+    assert.equal(generateTrainingCase(mode, 4, [shorter], () => 0).solution.length, 4);
+    const training = generateTrainingCase(pseudoMode, 4, [shorter, exact], () => 0);
     assert.equal(training.solution.length, 4);
     const state = applyPartial(partialTarget(training.target), inverseAlgorithm(training.solution));
-    assert.equal(shortestTrainingSolution(state, mode, 3), null);
+    assert.equal(shortestTrainingSolution(state, pseudoMode, 3), null);
   }
 });
 
 test('any-depth generates unsolved cases with valid known solutions and no move cap', () => {
   const lengths = new Set();
-  for (let seed = 1; seed <= 15; seed++) {
+  for (let seed = 1; seed <= 30; seed++) {
     const c = generateTrainingCase('arrow', 'any', [], randomSeed(seed * 999));
     const state = applyPartial(partialTarget(c.target), inverseAlgorithm(c.solution));
     assert.equal(c.limit, null);
