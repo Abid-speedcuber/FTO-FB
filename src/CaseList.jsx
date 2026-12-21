@@ -199,12 +199,18 @@ function CaseCard({
         <div className="case-solutions">
           {solutions.map((alternative, i) => {
             const shownHold = focused && selectedSolution === i ? displayFrame : alternative.hold;
+            const adjustments = alternative.faceAdjustments,
+              adjustmentHint = adjustments ? `${adjustments} opening face adjustment${adjustments === 1 ? "" : "s"}; ${alternative.moves.length - adjustments} remaining moves` : undefined;
             return <button type="button" key={i} className="case-alternative"
+              title={adjustmentHint}
+              aria-description={adjustmentHint}
               aria-pressed={selectedSolution === i}
               aria-label={`Solution ${i + 1}: ${alternative.kind === "flipped" && !definition.pseudo ? `${alternative.moves.length} moves, flipped: ` : ""}${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
               onClick={() => { setSelectedSolution(i); activate(key, false); }}>
               {formatHold(shownHold) !== "{U,F}" && <span className="case-hold">{formatHold(shownHold)}</span>}
-              <span className="case-algorithm">{formatAlgorithm(alternative.moves, shownHold) || "Already formed"}</span>
+              <span className={`case-algorithm${adjustments >= 2 ? " center-adjustment-two" : adjustments === 1 ? " center-adjustment-one" : ""}`}>
+                {formatAlgorithm(alternative.moves, shownHold) || "Already formed"}
+              </span>
               {alternative.kind === "flipped" && !definition.pseudo && <span className="case-kind">{alternative.moves.length}m · flipped</span>}
             </button>;
           })}

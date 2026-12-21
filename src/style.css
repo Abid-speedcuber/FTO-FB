@@ -563,6 +563,10 @@ select {
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+.case-algorithm.center-adjustment-one { color: #69b8ff; }
+.case-algorithm.center-adjustment-two { color: #ff8f98; }
+:root[data-theme="light"] .case-algorithm.center-adjustment-one { color: #155fd1; }
+:root[data-theme="light"] .case-algorithm.center-adjustment-two { color: #c1283b; }
 .case-play {
   font-size: 14px;
   padding: 6px 14px;
