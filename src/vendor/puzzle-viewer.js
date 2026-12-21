@@ -118,14 +118,17 @@ export class PuzzleViewer {
   cancelViewAnimation() {
     cancelAnimationFrame(this.viewAnimation);
     this.viewAnimation = null;
+    this.viewTarget = null;
   }
   animateView(view, duration = 350, onComplete = () => {}) {
+    if (!view) { onComplete(); return; }
     this.cancelViewAnimation();
     const start = this.controls.rotation.clone(),
       target = new THREE.Quaternion().fromArray(view.rotation),
       radius = this.controls.radius,
       targetRadius = view.radius ?? radius;
     if (start.angleTo(target) < 1e-6 && radius === targetRadius) { onComplete(); return; }
+    this.viewTarget = { rotation: target.toArray(), radius: targetRadius };
     let began;
     const tick = (time) => {
       began ??= time;
@@ -135,9 +138,30 @@ export class PuzzleViewer {
       this.controls.radius = radius + (targetRadius - radius) * eased;
       this.controls.update();
       this.viewAnimation = progress < 1 ? requestAnimationFrame(tick) : null;
-      if (progress === 1) onComplete();
+      if (progress === 1) { this.viewTarget = null; onComplete(); }
     };
     this.viewAnimation = requestAnimationFrame(tick);
+  }
+  cancelPlaybackAnimation() {
+    cancelAnimationFrame(this.playbackAnimation);
+    this.playbackAnimation = null;
+  }
+  // Use the same forward geometry in both directions, including partial turns.
+  animatePlayback(frames, selection, moves, from, to, duration = 450, onUpdate = () => {}, onComplete = () => {}) {
+    this.cancelPlaybackAnimation();
+    let began;
+    const tick = (time) => {
+      began ??= time;
+      const progress = duration > 0 ? Math.min(1, (time - began) / duration) : 1,
+        cursor = from + (to - from) * progress,
+        index = Math.min(frames.length - 1, Math.floor(cursor)), fraction = cursor - index;
+      this.setPuzzle(3, frames[index], selection,
+        fraction > 0 && moves[index] ? [{ move: moves[index], progress: fraction }] : []);
+      onUpdate(cursor);
+      this.playbackAnimation = progress < 1 ? requestAnimationFrame(tick) : null;
+      if (progress === 1) onComplete();
+    };
+    this.playbackAnimation = requestAnimationFrame(tick);
   }
   view() {
     return {
@@ -222,6 +246,7 @@ export class PuzzleViewer {
   }
   dispose() {
     this.cancelViewAnimation();
+    this.cancelPlaybackAnimation();
     this.controls.cancelAll();
     this.observer.disconnect();
     this.geometry.dispose();

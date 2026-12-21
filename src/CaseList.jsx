@@ -16,20 +16,21 @@ import { CaseSnapshots, CASE_CAMERA_RADIUS } from "./case-snapshots.js";
 
 const PAGE_SIZE = 20;
 
-function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onStep, onFrameChange, visible }) {
+function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onStep, onFrameChange, visible, focused, onRest }) {
   const host = useRef(),
     viewer = useRef(),
     raf = useRef(),
     index = useRef(0),
+    progress = useRef(0),
     playing = useRef(false),
     orienting = useRef(false),
     inTurn = useRef(false),
-    cameraView = useRef(null),
     frameCallback = useRef();
   frameCallback.current = onFrameChange;
   const parts = useMemo(() => casePlayback(state, solution), [state, solution]);
   function pause() {
     cancelAnimationFrame(raf.current);
+    viewer.current?.cancelPlaybackAnimation();
     viewer.current?.cancelViewAnimation();
     orienting.current = false;
     playing.current = false;
@@ -40,6 +41,7 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
     pause();
     if (index.current >= solution.length) {
       index.current = 0;
+      progress.current = 0;
       onStep(0);
       viewer.current.setPuzzle(3, parts.frames[0], parts.mask);
     }
@@ -48,9 +50,10 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
     let start;
     function tick(time) {
       if (!playing.current) return;
-      if (start === undefined) start = time;
+      if (start === undefined) start = time - progress.current * 450;
       const p = Math.max(0, Math.min(1, (time - start) / 450)),
         i = index.current;
+      progress.current = p;
       if (p > 0 && !inTurn.current) {
         inTurn.current = true;
         onStep(index.current, true);
@@ -60,6 +63,7 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
       ]);
       if (p === 1) {
         index.current++;
+        progress.current = 0;
         inTurn.current = false;
         onStep(index.current);
         viewer.current.setPuzzle(3, parts.frames[index.current], parts.mask);
@@ -82,13 +86,14 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
   }
   useEffect(() => {
     index.current = 0;
+    progress.current = 0;
     inTurn.current = false;
     onStep(0);
     try {
       viewer.current = new PuzzleViewer(host.current);
       viewer.current.resize();
       viewer.current.setFrame(3, parts.frames[0], parts.mask, [], {
-        rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray(), radius: cameraView.current?.radius ?? CASE_CAMERA_RADIUS,
+        rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray(), radius: CASE_CAMERA_RADIUS,
       });
       const interruptHold = () => { if (orienting.current) pause(); };
       viewer.current.renderer.domElement.addEventListener("pointerdown", interruptHold, true);
@@ -101,27 +106,51 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
     }
     return () => {
       pause();
-      if (viewer.current) cameraView.current = viewer.current.view();
       viewer.current?.dispose();
       viewer.current = null;
     };
+  }, []);
+  useEffect(() => {
+    pause();
+    index.current = 0; progress.current = 0; inTurn.current = false;
+    onStep(0);
+    viewer.current?.setPuzzle(3, parts.frames[0], parts.mask);
+    viewer.current?.animateView({ ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray() }, 437.5);
   }, [parts]);
   useEffect(() => {
-    if (!playSignal) return;
+    if (focused || !viewer.current) return;
+    pause();
+    let cancelled = false, remaining = 2;
+    const done = () => { if (!cancelled && --remaining === 0) onRest(); };
+    const from = index.current + progress.current;
+    viewer.current.animatePlayback(parts.frames, parts.mask, solution.map((m) => moves[m]), from, 0,
+      Math.max(200, Math.min(650, from * 200)), (cursor) => {
+        index.current = Math.floor(cursor); progress.current = cursor - index.current;
+        onStep(index.current, progress.current > 0);
+      }, done);
+    viewer.current.animateView({ rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray(), radius: CASE_CAMERA_RADIUS }, 437.5, done);
+    return () => { cancelled = true; pause(); };
+  }, [focused]);
+  useEffect(() => {
+    if (!playSignal || !focused) return;
     if (action === "previous" || action === "next") {
       pause();
-      index.current = Math.max(0, Math.min(solution.length,
-        index.current + (action === "next" ? 1 : inTurn.current ? 0 : -1)));
-      inTurn.current = false;
-      viewer.current?.setPuzzle(3, parts.frames[index.current], parts.mask);
-      onStep(index.current);
+      const from = index.current + progress.current,
+        to = Math.max(0, Math.min(solution.length,
+          index.current + (action === "next" ? 1 : progress.current > 0 ? 0 : -1)));
+      viewer.current?.animatePlayback(parts.frames, parts.mask, solution.map((m) => moves[m]), from, to,
+        450 * Math.abs(to - from), (cursor) => {
+          index.current = Math.floor(cursor); progress.current = cursor - index.current;
+          inTurn.current = progress.current > 0;
+          onStep(index.current, inTurn.current);
+        });
     } else {
       if (playing.current) pause();
       else play();
     }
   }, [playSignal]);
   useEffect(() => {
-    if (!visible) pause();
+    if (!visible) { pause(); if (!focused) onRest(); }
   }, [visible]);
   return <div className="case-live" ref={host} />;
 }
@@ -139,6 +168,7 @@ function CaseCard({
 }) {
   const article = useRef(),
     [near, setNear] = useState(false),
+    [live, setLive] = useState(false),
     [image, setImage] = useState(""),
     [error, setError] = useState(""),
     [playing, setPlaying] = useState(false),
@@ -181,6 +211,7 @@ function CaseCard({
     };
   }, [near, pool, snapshotKey, state, previewView]);
   const focused = active.key === key;
+  useEffect(() => { if (focused) setLive(true); }, [focused]);
   const displayFrame = focused && (playing || step > 0 || turning) ? frame : selected.hold;
   return (
     <article
@@ -246,7 +277,7 @@ function CaseCard({
         }}
         title="Focus to orbit; Play to animate"
       >
-        {focused ? (
+        {focused || live ? (
           <CasePlayer
             state={state}
             solution={solution}
@@ -257,6 +288,8 @@ function CaseCard({
             onFrameChange={setFrame}
             onStep={(next, partial = false) => { setStep(next); setTurning(partial); }}
             visible={visible}
+            focused={focused}
+            onRest={() => setLive(false)}
           />
         ) : image ? (
           <img src={image} alt="Orbitable FTO case preview" draggable="false" />

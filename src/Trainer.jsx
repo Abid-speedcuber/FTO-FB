@@ -44,6 +44,7 @@ export default function Trainer() {
   current.current = { training, complete, revealed, loading, playing, keyboard, reviewing, nextCase, reset };
 
   function stopAnimation() {
+    viewer.current?.cancelPlaybackAnimation();
     cancelAnimationFrame(raf.current); queue.current = []; animating.current = false;
     clearTimeout(playback.current); playback.current = null; setPlaying(false);
   }
@@ -114,7 +115,7 @@ export default function Trainer() {
     const entry = caseHistory.current[index];
     if (!entry) return;
     setCaseIndex(index); setTraining(entry.training); setError('');
-    viewer.current?.setView(entry.camera);
+    viewer.current?.animateView(entry.camera, 437.5);
   }
   function nextCase() {
     if (caseIndex + 1 < caseHistory.current.length) openCase(caseIndex + 1);
@@ -127,9 +128,10 @@ export default function Trainer() {
     if (!prepared?.value) {
       setLoading(!!prepared); setTraining(null); setComplete(false); setRevealed(false); setAttempt([]);
       puzzle.current = null;
-      viewer.current?.setFrame(3, solved, new Set(), [], {
+      viewer.current?.setPuzzle(3, solved, new Set());
+      viewer.current?.animateView({
         ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray(),
-      });
+      }, 437.5);
     }
     if (!prepared) return;
     try {
@@ -139,7 +141,7 @@ export default function Trainer() {
       const camera = viewer.current ? { ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray() } : null;
       caseHistory.current.push({ training: next, camera });
       setCaseIndex(caseHistory.current.length - 1); setTraining(next); setLoading(false);
-      viewer.current?.setView(camera);
+      viewer.current?.animateView(camera, 437.5);
     } catch (error) {
       if (job.current === id) { source.discard(prepared); setError(error.message); setLoading(false); }
     }
@@ -234,23 +236,25 @@ export default function Trainer() {
     else {
       const axis = new THREE.Vector3(...transformedNormal(FACES.find((f) => f.name === move.face).normal, hold));
       if (move.vertex) axis.add(new THREE.Vector3(...transformedNormal(FACES.find((f) => f.name === 'F').normal, hold)));
-      rotation = viewer.current.controls.rotation.clone().multiply(new THREE.Quaternion().setFromAxisAngle(
+      rotation = new THREE.Quaternion().fromArray((viewer.current.viewTarget ?? viewer.current.view()).rotation).multiply(new THREE.Quaternion().setFromAxisAngle(
         axis.normalize(), -move.dir * (move.angle ?? (move.vertex ? 90 : 120)) * Math.PI / 180));
     }
-    viewer.current.setView({ ...viewer.current.view(), rotation: rotation.toArray() });
+    viewer.current.animateView({ ...viewer.current.view(), rotation: rotation.toArray() }, 437.5);
   }
   const dispatch = useRef();
   dispatch.current = (action, binding) => {
     if (!viewer.current || loading || playing) return;
-    const hold = frameForCamera(viewer.current.camera), engine = keyboard.engine;
+    const camera = viewer.current.camera.clone();
+    if (viewer.current.viewTarget) camera.quaternion.fromArray(viewer.current.viewTarget.rotation).invert();
+    const hold = frameForCamera(camera), engine = keyboard.engine;
     if (action.type === 'command') {
       if (action.command === 'undo' || action.command === 'redo') {
         if (reviewing) seekSolution(review.current.step + (action.command === 'undo' ? -1 : 1));
         else turn(null, '', action.command);
       }
       if (action.command === 'reset') reset();
-      if (action.command === 'snap-view') viewer.current.setView({ ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray() });
-      if (action.command === 'home') viewer.current.setView({ ...viewer.current.view(), rotation: snappedViewRotation(FRAMES.find((f) => f.up === 'U' && f.front === 'BR')).toArray() });
+      if (action.command === 'snap-view') viewer.current.animateView({ ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray() }, 437.5);
+      if (action.command === 'home') viewer.current.animateView({ ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray() }, 437.5);
       return;
     }
     if (!['move', 'rotate'].includes(action.type)) return;
@@ -303,13 +307,21 @@ export default function Trainer() {
   }, [keyboard]);
   function seekSolution(index) {
     if (!training) return;
+    const from = review.current.step + review.current.progress,
+      wasReviewing = reviewing || puzzle.current === review.current.frames[0];
     stopAnimation();
     const next = Math.max(0, Math.min(training.solution.length, index));
     review.current.step = next; review.current.progress = 0;
     setReviewStep(next); setReviewing(true); setRevealed(true); setComplete(false);
     current.current.reviewing = true; current.current.playing = false;
     puzzle.current = review.current.frames[next];
-    viewer.current?.setPuzzle(3, puzzle.current, mask.current);
+    if (wasReviewing && from !== next && Math.abs(from - next) <= 1) {
+      viewer.current?.animatePlayback(review.current.frames, mask.current, training.solution.map((m) => moves[m]),
+        from, next, 450 * Math.abs(from - next), (cursor) => {
+          review.current.step = Math.floor(cursor); review.current.progress = cursor - review.current.step;
+          setReviewStep(review.current.step);
+        });
+    } else viewer.current?.setPuzzle(3, puzzle.current, mask.current);
   }
   function pauseSolution() {
     stopAnimation(); current.current.playing = false;

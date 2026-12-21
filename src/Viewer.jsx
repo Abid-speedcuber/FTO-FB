@@ -58,12 +58,22 @@ export default function Viewer({
   };
   const halt = () => {
     cancelAnimationFrame(raf.current);
+    viewer.current?.cancelPlaybackAnimation();
     playing.current = false;
     setPlaying(false);
     scheduleSave();
   };
   const show = (i) => {
     halt();
+    const from = index.current + turnProgress.current;
+    if (from !== i && Math.abs(from - i) <= 1) {
+      viewer.current?.animatePlayback(frames.current, mask.current, solution.moves.map((m) => moves[m]), from, i,
+        speed * Math.abs(from - i), (cursor) => {
+          index.current = Math.floor(cursor); turnProgress.current = cursor - index.current;
+          setStep(index.current);
+        }, scheduleSave);
+      return;
+    }
     index.current = i;
     turnProgress.current = 0;
     setStep(i);
@@ -85,6 +95,9 @@ export default function Viewer({
         scheduleSave();
       };
       viewer.current.controls.addEventListener("change", updateFrame);
+      const interruptHold = () => { applyingHold.current = false; };
+      viewer.current.renderer.domElement.addEventListener("pointerdown", interruptHold);
+      viewer.current.renderer.domElement.addEventListener("wheel", interruptHold, { passive: true });
       updateFrame();
     } catch (e) {
       setError(`3D viewer unavailable: ${e.message}`);
@@ -136,10 +149,10 @@ export default function Viewer({
     if (!viewRequest || !viewer.current) return;
     applyingHold.current = true;
     try {
-      viewer.current.setView({
+      viewer.current.animateView({
         ...viewer.current.view(), rotation: snappedViewRotation(viewRequest.frame).toArray(),
-      });
-    } finally { applyingHold.current = false; }
+      }, 437.5, () => { applyingHold.current = false; });
+    } catch { applyingHold.current = false; }
   }, [viewRequest]);
   function play() {
     if (!solution?.moves.length) return;
@@ -198,7 +211,7 @@ export default function Viewer({
         <div className="view-actions">
           <button
             className="quiet"
-            onClick={() => viewer.current?.setView(homeView.current)}
+            onClick={() => { applyingHold.current = false; viewer.current?.animateView(homeView.current, 437.5); }}
           >
             Reset View
           </button>
@@ -235,8 +248,8 @@ export default function Viewer({
         <button
           title="Previous move"
           aria-label="Previous move"
-          disabled={!step}
-          onClick={() => show(step - 1)}
+          disabled={!step && !turnProgress.current}
+          onClick={() => show(turnProgress.current ? step : step - 1)}
         >
           ‹
         </button>
