@@ -274,7 +274,7 @@ export default function Trainer() {
     const engine = keyboard.engine, captured = new Set(), shortcuts = new Set();
     function down(event) {
       if (document.querySelector('dialog[open]') ||
-          (event.target?.closest?.('.trainer-scramble') && ['Space', 'Enter'].includes(event.code))) { clear(); return; }
+          (event.target?.closest?.('.trainer-scramble, .trainer-scramble-help') && ['Space', 'Enter'].includes(event.code))) { clear(); return; }
       const state = current.current,
         solvedShortcut = state.complete && !state.loading && !state.playing && !state.reviewing &&
           !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
@@ -366,6 +366,11 @@ export default function Trainer() {
     startTurn();
   }
   const over = training?.limit != null && attempt.length > training.limit;
+  const openScrambleGuide = () => {
+    stopAnimation(); keyboard.engine.clear();
+    if (!reviewing && puzzle.current) viewer.current?.setPuzzle(3, puzzle.current, mask.current);
+    setScrambleGuide(true);
+  };
   return <main className="trainer">
     <div className="trainer-heading"><h2>Trainer</h2><label>Train <select aria-label="Training type" value={mode} onChange={(e) => setMode(e.target.value)}>
       {MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -375,13 +380,11 @@ export default function Trainer() {
         <div className="trainer-scramble-row">
           <button type="button" className="trainer-scramble" aria-label="Physical cube scramble"
             aria-haspopup="dialog" disabled={!training?.scramble?.length}
-            onClick={() => {
-              stopAnimation(); keyboard.engine.clear();
-              if (!reviewing && puzzle.current) viewer.current?.setPuzzle(3, puzzle.current, mask.current);
-              setScrambleGuide(true);
-            }}>
+            onClick={openScrambleGuide}>
             {training?.scramble?.map((move) => moves[move].name).join(' ') ?? ''}
           </button>
+          <button type="button" className="trainer-scramble-help" aria-haspopup="dialog" disabled={!training?.scramble?.length}
+            onClick={openScrambleGuide}>How to scramble</button>
         </div>
         <div className="trainer-stage" ref={host} />
         <div className="trainer-status" role="status" aria-live="polite">
