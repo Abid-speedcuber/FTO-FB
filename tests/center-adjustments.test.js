@@ -10,6 +10,31 @@ const manifest = JSON.parse(await readFile(new URL('../public/cases/manifest.jso
   rows = JSON.parse(await readFile(new URL('../public/cases/center/4.json', import.meta.url), 'utf8')),
   definition = manifest.modes.center;
 
+test('green classification finds an adjusting three-move continuation without overriding opening colors', async () => {
+  const example = casePresentation(rows[7], definition, 'center').solutions.find((s) => s.depthThreeAdjustments);
+  assert.deepEqual(example.moves, parseScramble("R' F' B' L"));
+  assert.equal(example.faceAdjustments, 0);
+  assert.equal(example.depthThreeAdjustments, 1);
+  for (const [mode, def] of Object.entries(manifest.modes)) {
+    const entries = JSON.parse(await readFile(new URL(`../public/cases/${mode}/4.json`, import.meta.url), 'utf8'));
+    const qualifying = entries.find((entry) => casePresentation(entry, def, mode).solutions.some((s) => s.depthThreeAdjustments));
+    assert.ok(qualifying, `${mode} has a green example`);
+    for (const mirrored of [false, true]) {
+      const p = casePresentation(qualifying, def, mode, mirrored);
+      for (const s of p.solutions) {
+        const afterFirst = statePattern(applyPartial(partialTarget(p.state), s.moves.slice(0, 1)));
+        assert.equal(s.depthThreeAdjustments, s.faceAdjustments || s.moves.length !== 4 ? 0
+          : leadingFaceAdjustments(afterFirst, s.moves.slice(1)));
+      }
+    }
+    const shorter = JSON.parse(await readFile(new URL(`../public/cases/${mode}/3.json`, import.meta.url), 'utf8'));
+    for (const entry of shorter.slice(0, 12)) assert.ok(casePresentation(entry, def, mode).solutions.every((s) => s.depthThreeAdjustments === 0),
+      'adjustments at remaining depth two do not turn three-movers green');
+  }
+  assert.ok(casePresentation(rows[0], definition, 'center').solutions.every((s) => s.depthThreeAdjustments === 0),
+    'blue and red opening adjustments take priority');
+});
+
 test('classifies the supplied single-adjustment, cross-layer, and mixed examples per algorithm', () => {
   const first = casePresentation(rows[0], definition, 'center');
   assert.deepEqual(first.solutions.map((s) => s.faceAdjustments), [1, 2, 1]);

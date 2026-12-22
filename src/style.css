@@ -565,8 +565,10 @@ select {
 }
 .case-algorithm.center-adjustment-one { color: #69b8ff; }
 .case-algorithm.center-adjustment-two { color: #ff8f98; }
+.case-algorithm.depth-three-adjustment { color: #8bd78a; }
 :root[data-theme="light"] .case-algorithm.center-adjustment-one { color: #155fd1; }
 :root[data-theme="light"] .case-algorithm.center-adjustment-two { color: #c1283b; }
+:root[data-theme="light"] .case-algorithm.depth-three-adjustment { color: #23752b; }
 .case-play {
   font-size: 14px;
   padding: 6px 14px;

@@ -230,16 +230,17 @@ function CaseCard({
         <div className="case-solutions">
           {solutions.map((alternative, i) => {
             const shownHold = focused && selectedSolution === i ? displayFrame : alternative.hold;
-            const adjustments = alternative.faceAdjustments,
-              adjustmentHint = adjustments ? `${adjustments} opening face adjustment${adjustments === 1 ? "" : "s"}; ${alternative.moves.length - adjustments} remaining moves` : undefined;
+            const adjustments = alternative.faceAdjustments, depthThree = alternative.depthThreeAdjustments,
+              adjustmentHint = adjustments ? `${adjustments} opening face adjustment${adjustments === 1 ? "" : "s"}; ${alternative.moves.length - adjustments} remaining moves`
+                : depthThree ? `After ${alternative.moves.length - 3} move${alternative.moves.length === 4 ? "" : "s"}: 3-move continuation with ${depthThree} opening face adjustment${depthThree === 1 ? "" : "s"}; ${3 - depthThree} remaining moves` : undefined;
             return <button type="button" key={i} className="case-alternative"
               title={adjustmentHint}
               aria-description={adjustmentHint}
-              aria-pressed={selectedSolution === i}
+              aria-pressed={solutions.length > 1 ? selectedSolution === i : undefined}
               aria-label={`Solution ${i + 1}: ${alternative.kind === "flipped" && !definition.pseudo ? `${alternative.moves.length} moves, flipped: ` : ""}${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
               onClick={() => { setSelectedSolution(i); activate(key, false); }}>
               {formatHold(shownHold) !== "{U,F}" && <span className="case-hold">{formatHold(shownHold)}</span>}
-              <span className={`case-algorithm${adjustments >= 2 ? " center-adjustment-two" : adjustments === 1 ? " center-adjustment-one" : ""}`}>
+              <span className={`case-algorithm${adjustments >= 2 ? " center-adjustment-two" : adjustments === 1 ? " center-adjustment-one" : depthThree ? " depth-three-adjustment" : ""}`}>
                 {formatAlgorithm(alternative.moves, shownHold) || "Already formed"}
               </span>
               {alternative.kind === "flipped" && !definition.pseudo && <span className="case-kind">{alternative.moves.length}m · flipped</span>}

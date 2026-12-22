@@ -1,5 +1,5 @@
 import { parseScramble } from "./model/fto.js";
-import { partialTarget, mirrorAlgorithm, caseDisplayTransform } from "./model/cases.js";
+import { partialTarget, applyPartial, mirrorAlgorithm, caseDisplayTransform } from "./model/cases.js";
 import { caseMirror, statePattern, solutionHold } from "./model/case-symmetry.js";
 import { formatHold } from "./view-notation.js";
 import { leadingFaceAdjustments } from "./model/center-adjustments.js";
@@ -10,9 +10,11 @@ export function casePresentation(entry, definition, mode, mirrored = false) {
   const solutions = entry.solutions.map((solution) => {
     const canonical = parseScramble(solution.algorithm), moves = mirrored ? mirrorAlgorithm(canonical) : canonical;
     const goal = paint(mirrored ? statePattern(mirror(partialTarget(definition.goals[solution.goal]))) : definition.goals[solution.goal]);
-    const hold = solutionHold(goal, moves, mode);
+    const hold = solutionHold(goal, moves, mode), faceAdjustments = leadingFaceAdjustments(state, moves);
+    const depthThreeAdjustments = !faceAdjustments && moves.length > 3
+      ? leadingFaceAdjustments(statePattern(applyPartial(partialTarget(state), moves.slice(0, -3))), moves.slice(-3)) : 0;
     return { moves, hold, marker: formatHold(hold), goal, kind: solution.kind,
-      faceAdjustments: leadingFaceAdjustments(state, moves) };
+      faceAdjustments, depthThreeAdjustments };
   });
   return { state, solutions };
 }
