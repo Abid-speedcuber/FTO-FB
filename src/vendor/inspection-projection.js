@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { UNDEFINED_COLOR, OUTLINE_COLOR } from "./viewer-colors.js";
+import { UNDEFINED_COLOR, OUTLINE_COLOR, stickerPaletteIndex, stickerTint } from "./viewer-colors.js";
 import { FACES, normalOf, selected } from "./puzzle.js";
 
 const faceIndices = new Map(
@@ -34,7 +34,7 @@ const normals = FACES.map((face) =>
 // Offset the actual rear-face geometry along its outward normal. No screen-space
 // flattening, inverse angle, or chosen hinge: this stays continuous through rolls
 // and pole views, with exactly the same camera and projection as the puzzle.
-export function projectionGeometry(size, state, selection = null, bands = null) {
+export function projectionGeometry(size, state, selection = null, bands = null, appearance = null) {
   if (bands) {
     return bands.flatMap((band, bandIndex) =>
       FACES.map((_, faceIndex) => {
@@ -42,7 +42,7 @@ export function projectionGeometry(size, state, selection = null, bands = null) 
           faceIndices.get(normalOf(sticker).join(",")) === faceIndex &&
           (bands.length === 1 || selected(sticker, band.move)),
         );
-        const face = projectionGeometry(size, stickers, selection)[faceIndex];
+        const face = projectionGeometry(size, stickers, selection, null, appearance)[faceIndex];
         const backing = stickers.flatMap((sticker) =>
           sticker.vertices.flatMap((vertex) => vertex.map((v) => v * 2 / size)),
         );
@@ -82,7 +82,7 @@ export function projectionGeometry(size, state, selection = null, bands = null) 
         ),
       );
     face.colors.push(
-      selection && !selection.has(sticker.id) ? 8 : sticker.color,
+      appearance ? stickerPaletteIndex(sticker, selection, appearance) : selection && !selection.has(sticker.id) ? 8 : sticker.color,
     );
   }
   return faces;
@@ -156,7 +156,7 @@ export class InspectionProjection {
   setVisible(visible) {
     this.root.visible = visible;
   }
-  render({ size, state, colors, camera, selection = null, animation = null }) {
+  render({ size, state, colors, camera, selection = null, animation = null, appearance = null }) {
     const bands = animation?.bands ?? null;
     if (!this.root.visible || !this.opacity) return;
     const palette = FACES.map((face) => colors[face.name]),
@@ -166,21 +166,23 @@ export class InspectionProjection {
       this.size !== size ||
       this.paletteKey !== key ||
       this.selection !== selection ||
-      this.bands !== bands
+      this.bands !== bands || this.appearance !== appearance
     ) {
       this.state = state;
       this.bands = bands;
+      this.appearance = appearance;
       this.selection = selection;
       this.size = size;
       this.paletteKey = key;
       const paletteRGB = [
         new THREE.Color(OUTLINE_COLOR),
         ...palette.map((color) => new THREE.Color(color)),
-        new THREE.Color(UNDEFINED_COLOR),
+        ...(appearance ? [appearance.trivialBrightness, appearance.nonTrivialBrightness]
+          .flatMap((brightness) => palette.map((color) => stickerTint(color, brightness))) : [new THREE.Color(UNDEFINED_COLOR)]),
       ];
       this.meshes.forEach((mesh) => { mesh.visible = false; });
       this.activeMeshes = [];
-      projectionGeometry(size, state, selection, bands).forEach((face, index) => {
+      projectionGeometry(size, state, selection, bands, appearance).forEach((face, index) => {
         let mesh = this.meshes[index];
         if (!mesh) {
           mesh = new THREE.Mesh(new THREE.BufferGeometry(), [

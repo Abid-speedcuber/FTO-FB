@@ -57,12 +57,13 @@ export function casePairKey(state, definition, mirror = caseMirror(definition)) 
 }
 export const statePattern = (state) => [...state].flatMap((color, slot) => color ? [[slot, color - 1]] : []);
 
-export function solutionHold(goal, algorithm, mode) {
-  const frontSlot = goal.find(([slot, color]) => color === 0 && centers.has(slot));
+export function solutionHold(goal, algorithm, mode, color = 0) {
+  const frontSlot = goal.find(([slot, paint]) => paint === color && centers.has(slot));
   if (!frontSlot) throw new Error("Case goal has no white front center");
   const front = FACES[Math.floor(frontSlot[0] / 9)].name;
   const frames = FRAMES.filter((frame) => frame.notation === "CIF" && frame.front === front);
   if (mode === "center") {
+    if (!algorithm.length) return frames[0];
     const last = moves[algorithm.at(-1)], label = last.dir > 0 ? "L" : "R";
     const labelIndex = FACES.findIndex((face) => face.name === label);
     const frame = frames.find((frame) => frame.normals[labelIndex].every((v, i) => v === last.normal[i]));

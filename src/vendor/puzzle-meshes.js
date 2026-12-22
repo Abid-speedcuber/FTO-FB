@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { UNDEFINED_COLOR } from "./viewer-colors.js";
+import { stickerPaletteIndex, stickerTint } from "./viewer-colors.js";
 import { selected } from "./puzzle.js";
 import { bodyGeometry } from "./body-geometry.js";
 import { parallelBands } from "./parallel-turns.js";
@@ -20,7 +20,7 @@ export class PuzzleMeshes {
     this.dimMaterials = [];
     this.bodyCache = new Map();
   }
-  update(size, state, moves = [], selection = null) {
+  update(size, state, moves = [], selection = null, appearance = null) {
     const key = JSON.stringify([
       size,
       moves.map((m) => [m.normal, m.layer, m.depth, m.count]),
@@ -31,12 +31,13 @@ export class PuzzleMeshes {
     if (
       this.state === state &&
       this.key === key &&
-      this.selectionKey === selectionKey
+      this.selectionKey === selectionKey && this.appearance === appearance
     )
       return;
     this.state = state;
     this.key = key;
     this.selectionKey = selectionKey;
+    this.appearance = appearance;
     this.bands = moves.length
       ? parallelBands(size, moves)
       : [{ move: null, turns: [] }];
@@ -105,7 +106,7 @@ export class PuzzleMeshes {
       })
       .filter((b) => b.mesh);
     const positions = this.bands.map(() =>
-      Array.from({ length: selection ? 16 : 8 }, () => []),
+      Array.from({ length: selection ? appearance ? 24 : 16 : 8 }, () => []),
     );
     const scale = 2 / size,
       gap = this.gap;
@@ -115,7 +116,7 @@ export class PuzzleMeshes {
           ? 0
           : this.bands.findIndex((band) => selected(sticker, band.move));
       const color =
-          sticker.color + (selection && !selection.has(sticker.id) ? 8 : 0),
+          stickerPaletteIndex(sticker, selection, appearance),
         out = positions[section][color],
         vertices = sticker.vertices;
       const center = [0, 1, 2].map(
@@ -135,7 +136,8 @@ export class PuzzleMeshes {
           if (!this.dimMaterials[color - 8])
             this.dimMaterials[color - 8] = material.clone();
           material = this.dimMaterials[color - 8];
-          material.color.set(UNDEFINED_COLOR);
+          material.color.copy(stickerTint(this.materials[color % 8].color,
+            appearance ? color < 16 ? appearance.trivialBrightness : appearance.nonTrivialBrightness : 0));
         }
         write(pos, material, this.groups[section]);
       }),
@@ -150,14 +152,15 @@ export class PuzzleMeshes {
         );
     });
   }
-  refreshDimColors() {
-    this.dimMaterials.forEach((material) =>
-      material.color.set(UNDEFINED_COLOR),
+  refreshDimColors(appearance = this.appearance) {
+    this.dimMaterials.forEach((material, index) =>
+      material.color.copy(stickerTint(this.materials[index % 8].color,
+        appearance ? index < 8 ? appearance.trivialBrightness : appearance.nonTrivialBrightness : 0)),
     );
   }
   dispose() {
     for (const mesh of this.pool) mesh.geometry.dispose();
-    for (const material of this.dimMaterials) material.dispose();
+    for (const material of this.dimMaterials) material?.dispose();
     this.root.removeFromParent();
   }
 }

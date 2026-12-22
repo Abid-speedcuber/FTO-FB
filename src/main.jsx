@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { DEFAULT_CIF_FRAME } from "./vendor/orientation.js";
 import { formatAlgorithm } from "./view-notation.js";
 import HoldInput from "./HoldInput.jsx";
+import FinishHold from "./FinishHold.jsx";
+import { solverFinishMarker } from "./solver-finish-hold.js";
 import Viewer from "./Viewer.jsx";
 import CaseList from "./CaseList.jsx";
 import SolverFilters from "./SolverFilters.jsx";
@@ -11,6 +13,7 @@ import Settings from "./Settings.jsx";
 import Trainer from "./Trainer.jsx";
 import { SOLVER_SESSION_KEY, SOLVER_MODES, readSession, packSolverSession, unpackSolverSession } from "./session.js";
 import { useSession } from "./use-session.js";
+import { readStickerBrightness, saveStickerBrightness } from "./sticker-brightness.js";
 import { FACES, names, parseScramble } from "./model/fto.js";
 import "./style.css";
 
@@ -18,6 +21,7 @@ const queryKey = (mode, colors) => JSON.stringify([mode, [...colors].sort()]);
 const scrambleKey = (scramble) => scramble.join(",");
 
 function App() {
+  const [stickerBrightness, setStickerBrightness] = useState(readStickerBrightness);
   const holdInput = useRef();
   const [frame, setFrame] = useState(DEFAULT_CIF_FRAME);
   const [viewRequest, setViewRequest] = useState(null);
@@ -179,7 +183,9 @@ function App() {
             <option value="cases">Case list</option>
             <option value="trainer">Trainer</option>
           </select>
-          <Settings />
+          <Settings stickerBrightness={stickerBrightness} onStickerBrightnessChange={(value) => {
+            setStickerBrightness(value); saveStickerBrightness(value);
+          }} />
         </div>
       </header>
       <main hidden={view !== "solver"}>
@@ -330,17 +336,18 @@ function App() {
                   const alg =
                     formatAlgorithm(solution.moves, frame) ||
                     "Already complete";
+                  const finish = solverFinishMarker(solution, active.mode, frame);
                   return (
                     <button
                       key={n}
                       className={`solution-card ${selected === n ? "selected" : ""}`}
-                      aria-label={`Play ${names[solution.color]} solution ${n + 1}: ${alg}`}
+                      aria-label={`Play ${names[solution.color]} solution ${n + 1}: ${alg}${finish ? `; finish alignment ${finish}` : ""}`}
                       onClick={() => {
                         setSelected(n);
                         setReplay((r) => r + 1);
                       }}
                     >
-                      <span className="algorithm">{alg}</span>
+                      <span className="solution-algorithm"><span className="algorithm">{alg}</span><FinishHold marker={finish} /></span>
                       <span className="card-meta">
                         <span
                           className="card-color"
@@ -375,6 +382,7 @@ function App() {
             )}
           </div>
           <Viewer
+            stickerBrightness={stickerBrightness}
             active={view === "solver"}
             onFrameChange={setFrame}
             onViewInteraction={(hold) => holdInput.current?.follow(hold)}

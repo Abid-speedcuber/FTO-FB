@@ -2,8 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { CASE_SESSION_KEY, readSession } from "./session.js";
 import { useSession } from "./use-session.js";
 import { DEFAULT_CIF_FRAME, frameForCamera, snappedViewRotation } from "./vendor/orientation.js";
-import { casePresentation } from "./case-catalog.js";
-import { formatAlgorithm, formatHold } from "./view-notation.js";
+import { casePresentation, caseSolutionNotation } from "./case-catalog.js";
 import { PuzzleViewer } from "./vendor/puzzle-viewer.js";
 import { moves, parseScramble } from "./model/fto.js";
 import {
@@ -13,10 +12,13 @@ import {
   partialKey,
 } from "./model/cases.js";
 import { CaseSnapshots, CASE_CAMERA_RADIUS } from "./case-snapshots.js";
+import FinishHold from "./FinishHold.jsx";
+import WheelMoves from "./WheelMoves.jsx";
+import { seekTiming, completedTurn, highlightedTurn } from "./playback-timeline.js";
 
 const PAGE_SIZE = 20;
 
-function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onStep, onFrameChange, visible, focused, onRest }) {
+function CasePlayer({ state, solution, hold, holdSignal, playSignal, action, onPlaying, onStep, onFrameChange, visible, focused, onRest }) {
   const host = useRef(),
     viewer = useRef(),
     raf = useRef(),
@@ -35,6 +37,7 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
     orienting.current = false;
     playing.current = false;
     onPlaying(false);
+    onStep(index.current, progress.current > 0, completedTurn(index.current + progress.current));
   }
   function play() {
     if (!viewer.current) return;
@@ -54,9 +57,9 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
       const p = Math.max(0, Math.min(1, (time - start) / 450)),
         i = index.current;
       progress.current = p;
-      if (p > 0 && !inTurn.current) {
+      if (p > 0) {
         inTurn.current = true;
-        onStep(index.current, true);
+        onStep(index.current, true, i);
       }
       viewer.current.setPuzzle(3, parts.frames[i], parts.mask, [
         { move: moves[solution[i]], progress: p },
@@ -75,14 +78,8 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
       }
       raf.current = requestAnimationFrame(tick);
     }
-    orienting.current = true;
-    viewer.current.animateView({
-      ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray(),
-    }, 437.5, () => {
-      orienting.current = false;
-      if (!solution.length) { pause(); return; }
-      if (playing.current) raf.current = requestAnimationFrame(tick);
-    });
+    if (!solution.length) { pause(); return; }
+    raf.current = requestAnimationFrame(tick);
   }
   useEffect(() => {
     index.current = 0;
@@ -115,16 +112,22 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
     index.current = 0; progress.current = 0; inTurn.current = false;
     onStep(0);
     viewer.current?.setPuzzle(3, parts.frames[0], parts.mask);
-    viewer.current?.animateView({ ...viewer.current.view(), rotation: snappedViewRotation(DEFAULT_CIF_FRAME).toArray() }, 437.5);
-  }, [parts]);
+    orienting.current = true;
+    viewer.current?.animateView({ ...viewer.current.view(), rotation: snappedViewRotation(holdSignal ? hold : DEFAULT_CIF_FRAME).toArray() },
+      437.5, () => { orienting.current = false; });
+  }, [parts, holdSignal]);
   useEffect(() => {
     if (focused || !viewer.current) return;
     pause();
     let cancelled = false, remaining = 2;
     const done = () => { if (!cancelled && --remaining === 0) onRest(); };
     const from = index.current + progress.current;
-    viewer.current.animatePlayback(parts.frames, parts.mask, solution.map((m) => moves[m]), from, 0,
-      Math.max(200, Math.min(650, from * 200)), (cursor) => {
+    if (from > 1) {
+      index.current = 0; progress.current = 0; inTurn.current = false;
+      viewer.current.setPuzzle(3, parts.frames[0], parts.mask);
+      onStep(0); done();
+    } else viewer.current.animatePlayback(parts.frames, parts.mask, solution.map((m) => moves[m]), from, 0,
+      Math.max(200, from * 450), (cursor) => {
         index.current = Math.floor(cursor); progress.current = cursor - index.current;
         onStep(index.current, progress.current > 0);
       }, done);
@@ -133,17 +136,19 @@ function CasePlayer({ state, solution, hold, playSignal, action, onPlaying, onSt
   }, [focused]);
   useEffect(() => {
     if (!playSignal || !focused) return;
-    if (action === "previous" || action === "next") {
+    if (action === "previous" || action === "next" || action?.type === "seek") {
       pause();
       const from = index.current + progress.current,
         to = Math.max(0, Math.min(solution.length,
-          index.current + (action === "next" ? 1 : progress.current > 0 ? 0 : -1)));
-      viewer.current?.animatePlayback(parts.frames, parts.mask, solution.map((m) => moves[m]), from, to,
-        450 * Math.abs(to - from), (cursor) => {
+          action?.type === "seek" ? action.step : index.current + (action === "next" ? 1 : progress.current > 0 ? 0 : -1)));
+      const seek = () => viewer.current?.animatePlayback(parts.frames, parts.mask, solution.map((m) => moves[m]), from, to,
+        seekTiming(from, to, 450, action?.type === "seek"), (cursor) => {
           index.current = Math.floor(cursor); progress.current = cursor - index.current;
           inTurn.current = progress.current > 0;
-          onStep(index.current, inTurn.current);
+          onStep(index.current, inTurn.current, highlightedTurn(cursor, from, to));
         });
+      if (action?.align) viewer.current?.animateView({ ...viewer.current.view(), rotation: snappedViewRotation(hold).toArray() }, 437.5, seek);
+      else seek();
     } else {
       if (playing.current) pause();
       else play();
@@ -174,7 +179,9 @@ function CaseCard({
     [playing, setPlaying] = useState(false),
     [step, setStep] = useState(0),
     [turning, setTurning] = useState(false),
+    [currentMove, setCurrentMove] = useState(null),
     [selectedSolution, setSelectedSolution] = useState(0),
+    [holdSignal, setHoldSignal] = useState(0),
     [frame, setFrame] = useState(DEFAULT_CIF_FRAME);
   const presentation = useMemo(() => casePresentation(entry, definition, mode, mirrored),
     [entry, definition, mode, mirrored]);
@@ -212,7 +219,18 @@ function CaseCard({
   }, [near, pool, snapshotKey, state, previewView]);
   const focused = active.key === key;
   useEffect(() => { if (focused) setLive(true); }, [focused]);
-  const displayFrame = focused && (playing || step > 0 || turning) ? frame : selected.hold;
+  useEffect(() => {
+    if (!visible) {
+      setLive(false); setStep(0); setTurning(false); setPlaying(false); setCurrentMove(null);
+      setSelectedSolution(0); setHoldSignal(0); setFrame(DEFAULT_CIF_FRAME);
+    }
+  }, [visible]);
+  const displayFrame = focused ? frame : DEFAULT_CIF_FRAME;
+  const seekAlternative = (i, destination) => {
+    const align = selectedSolution !== i || !focused;
+    if (align) { setSelectedSolution(i); setHoldSignal((n) => n + 1); }
+    activate(key, { type: "seek", step: destination, align });
+  };
   return (
     <article
       ref={article}
@@ -229,22 +247,27 @@ function CaseCard({
         {entry.name && <h2>{entry.name}</h2>}
         <div className="case-solutions">
           {solutions.map((alternative, i) => {
-            const shownHold = focused && selectedSolution === i ? displayFrame : alternative.hold;
-            const adjustments = alternative.faceAdjustments, depthThree = alternative.depthThreeAdjustments,
-              adjustmentHint = adjustments ? `${adjustments} opening face adjustment${adjustments === 1 ? "" : "s"}; ${alternative.moves.length - adjustments} remaining moves`
-                : depthThree ? `After ${alternative.moves.length - 3} move${alternative.moves.length === 4 ? "" : "s"}: 3-move continuation with ${depthThree} opening face adjustment${depthThree === 1 ? "" : "s"}; ${3 - depthThree} remaining moves` : undefined;
-            return <button type="button" key={i} className="case-alternative"
-              title={adjustmentHint}
-              aria-description={adjustmentHint}
+            const sameHold = alternative.hold.up === selected.hold.up && alternative.hold.front === selected.hold.front,
+              notation = caseSolutionNotation(alternative, displayFrame, sameHold);
+            const adjustments = alternative.faceAdjustments, depthThree = alternative.depthThreeAdjustments;
+            return <div key={i} className="case-alternative" role="group" data-selected={solutions.length > 1 && selectedSolution === i}
+              aria-label={`Solution ${i + 1}`}>
+              <button type="button" className="case-select"
               aria-pressed={solutions.length > 1 ? selectedSolution === i : undefined}
-              aria-label={`Solution ${i + 1}: ${alternative.kind === "flipped" && !definition.pseudo ? `${alternative.moves.length} moves, flipped: ` : ""}${formatHold(shownHold)} ${formatAlgorithm(alternative.moves, shownHold)}`}
-              onClick={() => { setSelectedSolution(i); activate(key, false); }}>
-              {formatHold(shownHold) !== "{U,F}" && <span className="case-hold">{formatHold(shownHold)}</span>}
-              <span className={`case-algorithm${adjustments >= 2 ? " center-adjustment-two" : adjustments === 1 ? " center-adjustment-one" : depthThree ? " depth-three-adjustment" : ""}`}>
-                {formatAlgorithm(alternative.moves, shownHold) || "Already formed"}
-              </span>
+              aria-label={`Solution ${i + 1}: ${alternative.kind === "flipped" && !definition.pseudo ? `${alternative.moves.length} moves, flipped: ` : ""}${notation.prefix} ${notation.algorithm}${notation.finish ? `; finish alignment ${notation.finish}` : ""}`}
+              onClick={() => { setSelectedSolution(i); setHoldSignal((n) => n + 1); activate(key, false); }} />
+              {notation.prefix && <span className="case-hold">{notation.prefix}</span>}
+              <WheelMoves position={focused && selectedSolution === i ? step : 0} length={alternative.moves.length} onSeek={(destination) => seekAlternative(i, destination)}
+                className={`case-algorithm${adjustments >= 2 ? " center-adjustment-two" : adjustments === 1 ? " center-adjustment-one" : depthThree ? " depth-three-adjustment" : ""}`}>
+                {notation.algorithm ? notation.algorithm.split(" ").map((move, moveIndex) => <React.Fragment key={moveIndex}>
+                  {moveIndex > 0 && " "}<button type="button" className={`case-move${focused && selectedSolution === i && currentMove === moveIndex ? " current-move" : ""}`}
+                    aria-label={`Move ${moveIndex + 1}: ${move}`} aria-current={focused && selectedSolution === i && currentMove === moveIndex ? "step" : undefined}
+                    onClick={() => seekAlternative(i, moveIndex + 1)}>{move}</button>
+                </React.Fragment>) : "Already formed"}
+              </WheelMoves>
+              <FinishHold marker={notation.finish} />
               {alternative.kind === "flipped" && !definition.pseudo && <span className="case-kind">{alternative.moves.length}m · flipped</span>}
-            </button>;
+            </div>;
           })}
         </div>
         <div className="case-transport" role="group" aria-label="Solution playback">
@@ -276,18 +299,18 @@ function CaseCard({
           article.current.focus();
           activate(key, false);
         }}
-        title="Focus to orbit; Play to animate"
       >
-        {focused || live ? (
+        {visible && (focused || live) ? (
           <CasePlayer
             state={state}
             solution={solution}
             hold={selected.hold}
+            holdSignal={holdSignal}
             playSignal={active.playSignal}
             action={active.action}
             onPlaying={setPlaying}
             onFrameChange={setFrame}
-            onStep={(next, partial = false) => { setStep(next); setTurning(partial); }}
+            onStep={(next, partial = false, move = completedTurn(next)) => { setStep(next); setTurning(partial); setCurrentMove(move); }}
             visible={visible}
             focused={focused}
             onRest={() => setLive(false)}
@@ -313,8 +336,24 @@ export default function CaseList({ visible }) {
     [error, setError] = useState(""),
     [active, setActive] = useState({ key: "", playSignal: 0 });
   const pool = useMemo(() => new CaseSnapshots(), []),
-    playCounter = useRef(0);
-  useSession(CASE_SESSION_KEY, { mode, depth, page });
+    playCounter = useRef(0), scrollPosition = useRef(Math.max(0, saved?.scrollY ?? 0));
+  const [scrollY, setScrollY] = useState(scrollPosition.current);
+  useSession(CASE_SESSION_KEY, { mode, depth, page, scrollY }, (value) => ({ ...value, scrollY: scrollPosition.current }));
+  useEffect(() => { if (!visible) setActive({ key: "", playSignal: 0 }); }, [visible]);
+  useEffect(() => {
+    if (!visible || loading || loadedCatalog !== `${mode}:${depth}`) return;
+    let timer, restored = false;
+    const restore = requestAnimationFrame(() => {
+      window.scrollTo({ top: scrollPosition.current, behavior: "instant" }); restored = true;
+    });
+    const scroll = () => {
+      if (!restored) return;
+      scrollPosition.current = window.scrollY;
+      clearTimeout(timer); timer = setTimeout(() => setScrollY(scrollPosition.current), 150);
+    };
+    window.addEventListener("scroll", scroll, { passive: true });
+    return () => { cancelAnimationFrame(restore); clearTimeout(timer); window.removeEventListener("scroll", scroll); };
+  }, [visible, loading, loadedCatalog, mode, depth, page]);
   useEffect(() => () => pool.dispose(), [pool]);
   useEffect(() => {
     const controller = new AbortController();
@@ -388,6 +427,7 @@ export default function CaseList({ visible }) {
     definition = manifest?.modes[mode],
     slice = loadedCatalog === `${mode}:${depth}` ? cases.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
   function changePage(next) {
+    scrollPosition.current = 0; setScrollY(0);
     setPage(next);
     setActive({ key: "", playSignal: 0 });
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -435,6 +475,7 @@ export default function CaseList({ visible }) {
             value={mode}
             onChange={(e) => {
               setMode(e.target.value);
+              scrollPosition.current = 0; setScrollY(0);
               setPage(1);
             }}
           >
@@ -452,6 +493,7 @@ export default function CaseList({ visible }) {
             value={depth}
             onChange={(e) => {
               setDepth(+e.target.value);
+              scrollPosition.current = 0; setScrollY(0);
               setPage(1);
             }}
           >

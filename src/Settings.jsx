@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 
-export default function Settings() {
+export default function Settings({ stickerBrightness, onStickerBrightnessChange }) {
   const dialog = useRef(null);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "dark");
 
@@ -45,9 +45,19 @@ export default function Settings() {
             <option value="dark">Dark mode</option>
           </select>
         </label>
+        <section className="sticker-settings" aria-labelledby="sticker-settings-title">
+          <h3 id="sticker-settings-title">Solver sticker brightness</h3>
+          {[["trivial", "Trivial stickers"],
+            ["nonTrivial", "Non-trivial stickers"]].map(([key, label]) =>
+            <label className="sticker-brightness-setting" key={key}>
+              <span>{label}<output>{stickerBrightness[key]}%</output></span>
+              <input type="range" min="0" max="100" step="1" value={stickerBrightness[key]}
+                aria-label={`${label} brightness`} onChange={(event) => onStickerBrightnessChange({ ...stickerBrightness, [key]: +event.target.value })} />
+            </label>)}
+        </section>
         <div className="trainer-settings">
           <h3>Trainer keybindings</h3>
-          <p>Edit Trainer’s 3×3 keybindings in <a href="/virtual/" target="_blank" rel="noreferrer">FTO-simulator settings</a>.</p>
+          <a href="/virtual/" target="_blank" rel="noreferrer">FTO-simulator settings</a>
         </div>
       </dialog>
     </>

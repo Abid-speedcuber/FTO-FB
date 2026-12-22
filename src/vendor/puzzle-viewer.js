@@ -6,6 +6,7 @@ import { PuzzleMeshes } from "./puzzle-meshes.js";
 import { fitCameraToMeshes } from "./camera-framing.js";
 import { InspectionProjection } from "./inspection-projection.js";
 import { HOME_POSITION, defaultCifRotation } from "./orientation.js";
+import { seekCursor } from "../playback-timeline.js";
 
 // A self-contained viewer for checkpoint editing and recorded solves.
 export class PuzzleViewer {
@@ -147,19 +148,25 @@ export class PuzzleViewer {
     this.playbackAnimation = null;
   }
   // Use the same forward geometry in both directions, including partial turns.
-  animatePlayback(frames, selection, moves, from, to, duration = 450, onUpdate = () => {}, onComplete = () => {}) {
+  animatePlayback(frames, selection, moves, from, to, timing = 450, onUpdate = () => {}, onComplete = () => {}) {
     this.cancelPlaybackAnimation();
-    let began;
+    const quick = typeof timing === "object", duration = quick ? timing.duration : timing;
+    let previousTime, elapsed = 0;
     const tick = (time) => {
-      began ??= time;
-      const progress = duration > 0 ? Math.min(1, (time - began) / duration) : 1,
-        cursor = from + (to - from) * progress,
+      // A busy preview page must still show each intervening turn rather than
+      // consume the whole seek in one delayed animation frame.
+      elapsed += previousTime === undefined ? 0
+        : Math.min(time - previousTime, quick ? timing.moveDuration / 2 : duration / (2 * Math.max(1, Math.abs(to - from))));
+      previousTime = time;
+      const progress = duration > 0 ? Math.min(1, elapsed / duration) : 1,
+        cursor = quick ? seekCursor(timing, elapsed) : from + (to - from) * progress,
         index = Math.min(frames.length - 1, Math.floor(cursor)), fraction = cursor - index;
       this.setPuzzle(3, frames[index], selection,
         fraction > 0 && moves[index] ? [{ move: moves[index], progress: fraction }] : []);
       onUpdate(cursor);
-      this.playbackAnimation = progress < 1 ? requestAnimationFrame(tick) : null;
-      if (progress === 1) onComplete();
+      const finished = progress === 1;
+      this.playbackAnimation = finished ? null : requestAnimationFrame(tick);
+      if (finished) onComplete();
     };
     this.playbackAnimation = requestAnimationFrame(tick);
   }
@@ -194,7 +201,12 @@ export class PuzzleViewer {
     this.showBackStickers = visible;
     this.draw();
   }
+  setStickerAppearance(appearance) {
+    this.appearance = appearance;
+    this.render(this.motions ?? []);
+  }
   render(motions = []) {
+    this.motions = motions;
     this.animating = motions.length > 0;
     this.projectionColors = Object.fromEntries(
       FACES.map((f, i) => [f.name, this.colors?.[i] ?? f.color]),
@@ -207,6 +219,7 @@ export class PuzzleViewer {
       this.state,
       motions.map((m) => m.move),
       this.selection,
+      this.appearance,
     );
     this.geometry.refreshDimColors();
     this.geometry.rotate((band) =>
@@ -233,6 +246,7 @@ export class PuzzleViewer {
         camera: this.camera,
         selection: this.selection,
         animation: this.animating ? this.geometry : null,
+        appearance: this.appearance,
       });
       if (this.fitToView) {
         this.scene.updateMatrixWorld(true);

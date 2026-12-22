@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import * as THREE from "three";
 import { FACES, moves, parseScramble, solvedState, applyMove } from "../src/model/fto.js";
 import { FRAMES, DEFAULT_CIF_FRAME, frameForCamera, snappedViewRotation } from "../src/vendor/orientation.js";
-import { moveNamesForFrame, formatAlgorithm, formatHold, parseHold } from "../src/view-notation.js";
+import { moveNamesForFrame, formatAlgorithm, formatHold, formatRelativeHold, parseHold } from "../src/view-notation.js";
+import { caseSolutionNotation } from "../src/case-catalog.js";
 
 test("default CIF leaves all standard solver move names unchanged", () => {
   assert.deepEqual(moveNamesForFrame(DEFAULT_CIF_FRAME), moves.map((move) => move.name));
@@ -51,4 +52,32 @@ test("hold markers use original CIF face names and round-trip every CIF/EIF fram
   for (const frame of FRAMES) assert.equal(parseHold(formatHold(frame)), frame);
   for (const invalid of ["", "U", "{U,F", "U,F}", "{U,U}", "{U,D}", "{R,BL}", "{L,BR}", "{F,B}", "{X,F}", "{U,F,R}"])
     assert.equal(parseHold(invalid), null, invalid);
+});
+
+test("relative starting and finishing holds name the actual faces from any viewing angle", () => {
+  for (const current of FRAMES) for (const target of FRAMES) {
+    const marker = formatRelativeHold(current, target), local = marker.slice(1, -1).split(',');
+    for (const [i, face] of [target.up, target.front].entries()) assert.deepEqual(
+      current.normals[FACES.findIndex((f) => f.name === local[i])], FACES.find((f) => f.name === face).normal);
+    if (current === target) assert.equal(marker, '{U,F}');
+  }
+});
+
+test("case algorithms either translate into the current view or use a relative starting hold, never both", () => {
+  const algorithm = parseScramble("R U' F BL'"), home = DEFAULT_CIF_FRAME, other = parseHold('{BR,F}');
+  for (const current of FRAMES) {
+    const solution = { moves: algorithm, hold: other }, selected = caseSolutionNotation(solution, current, true),
+      inactive = caseSolutionNotation(solution, current, false);
+    assert.equal(selected.prefix, '');
+    assert.equal(selected.algorithm, formatAlgorithm(algorithm, current));
+    assert.equal(selected.finish, current === other ? '' : formatRelativeHold(current, other));
+    assert.equal(inactive.prefix, current === other ? '' : formatRelativeHold(current, other));
+    assert.equal(inactive.algorithm, formatAlgorithm(algorithm, other));
+    assert.equal(inactive.finish, '');
+  }
+  // Selecting BR,F removes that prefix from its whole group and makes the
+  // formerly implicit home hold relative to BR,F instead.
+  assert.equal(caseSolutionNotation({ moves: algorithm, hold: other }, other, false).prefix, '');
+  assert.equal(caseSolutionNotation({ moves: algorithm, hold: home }, other, false).prefix, formatRelativeHold(other, home));
+  assert.notEqual(formatRelativeHold(other, home), '{U,F}');
 });

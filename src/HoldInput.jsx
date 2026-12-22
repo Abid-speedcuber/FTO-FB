@@ -37,7 +37,6 @@ export default forwardRef(function HoldInput({ frame, onCommit }, ref) {
           style={{ width: `${Math.max(1, Math.min(7, text.length))}ch` }}
           aria-invalid={error} aria-describedby={error ? "hold-error" : undefined}
           autoComplete="off" spellCheck={false}
-          title="Original CIF faces at U and F. Valid holds rotate the view immediately."
           onFocus={() => { editing.current = true; }}
           onChange={(event) => change(event.target.value)}
           onBlur={() => {

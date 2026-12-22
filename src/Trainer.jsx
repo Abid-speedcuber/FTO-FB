@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { PuzzleViewer } from './vendor/puzzle-viewer.js';
+import WheelMoves from './WheelMoves.jsx';
+import { seekTiming, completedTurn, highlightedTurn } from './playback-timeline.js';
 import { FRAMES, DEFAULT_CIF_FRAME, frameForCamera, transformedNormal, snappedViewRotation, frameForRotationPair } from './vendor/orientation.js';
 import { rotationPairForMove } from './vendor/rotation-actions.js';
 import { FACES, solved, slotKey, moves, applyMove, names } from './model/fto.js';
@@ -33,6 +35,7 @@ export default function Trainer() {
   const [scrambleGuide, setScrambleGuide] = useState(false);
   const [keyboardRevision, setKeyboardRevision] = useState(0);
   const [reviewing, setReviewing] = useState(false), [reviewStep, setReviewStep] = useState(0);
+  const [currentReviewMove, setCurrentReviewMove] = useState(null);
   const [caseIndex, setCaseIndex] = useState(-1);
   const caseHistory = useRef([]), review = useRef({ frames: [], step: 0, progress: 0 });
   const [backStickers, setBackStickers] = useState(true);
@@ -44,6 +47,7 @@ export default function Trainer() {
   current.current = { training, complete, revealed, loading, playing, keyboard, reviewing, nextCase, reset };
 
   function stopAnimation() {
+    setCurrentReviewMove(completedTurn(review.current.step + review.current.progress));
     viewer.current?.cancelPlaybackAnimation();
     cancelAnimationFrame(raf.current); queue.current = []; animating.current = false;
     clearTimeout(playback.current); playback.current = null; setPlaying(false);
@@ -99,7 +103,7 @@ export default function Trainer() {
     const parts = caseFrames(training.target, training.solution);
     puzzle.current = parts.frames[0]; mask.current = parts.mask;
     review.current = { frames: parts.frames, step: 0, progress: 0 };
-    setReviewing(false); setReviewStep(0); current.current.reviewing = false;
+    setReviewing(false); setReviewStep(0); setCurrentReviewMove(null); current.current.reviewing = false;
     history.current = []; future.current = [];
     viewer.current?.setPuzzle(3, puzzle.current, mask.current);
     setAttempt([]); setComplete(false); setRevealed(false);
@@ -305,30 +309,34 @@ export default function Trainer() {
     window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true); window.addEventListener('blur', clear);
     return () => { clear(); window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); window.removeEventListener('blur', clear); };
   }, [keyboard]);
-  function seekSolution(index) {
+  function seekSolution(index, quick = false, instant = false) {
     if (!training) return;
-    const from = review.current.step + review.current.progress,
-      wasReviewing = reviewing || puzzle.current === review.current.frames[0];
+    const wasReviewing = reviewing || puzzle.current === review.current.frames[0],
+      from = wasReviewing ? review.current.step + review.current.progress : 0;
     stopAnimation();
     const next = Math.max(0, Math.min(training.solution.length, index));
-    review.current.step = next; review.current.progress = 0;
-    setReviewStep(next); setReviewing(true); setRevealed(true); setComplete(false);
+    const animateSeek = !instant && from !== next;
+    review.current.step = animateSeek ? Math.floor(from) : next;
+    review.current.progress = animateSeek ? from - Math.floor(from) : 0;
+    setReviewStep(review.current.step); setReviewing(true); setRevealed(true); setComplete(false);
     current.current.reviewing = true; current.current.playing = false;
     puzzle.current = review.current.frames[next];
-    if (wasReviewing && from !== next && Math.abs(from - next) <= 1) {
+    if (!wasReviewing) viewer.current?.setPuzzle(3, review.current.frames[0], mask.current);
+    if (animateSeek) {
       viewer.current?.animatePlayback(review.current.frames, mask.current, training.solution.map((m) => moves[m]),
-        from, next, 450 * Math.abs(from - next), (cursor) => {
+        from, next, seekTiming(from, next, 450, quick), (cursor) => {
           review.current.step = Math.floor(cursor); review.current.progress = cursor - review.current.step;
           setReviewStep(review.current.step);
+          setCurrentReviewMove(highlightedTurn(cursor, from, next));
         });
-    } else viewer.current?.setPuzzle(3, puzzle.current, mask.current);
+    } else { setCurrentReviewMove(completedTurn(next)); viewer.current?.setPuzzle(3, puzzle.current, mask.current); }
   }
   function pauseSolution() {
     stopAnimation(); current.current.playing = false;
   }
   function playSolution() {
     if (playing) { pauseSolution(); return; }
-    if (!reviewing || review.current.step === training.solution.length) seekSolution(0);
+    if (!reviewing || review.current.step === training.solution.length) seekSolution(0, false, true);
     else stopAnimation();
     setPlaying(true); current.current.playing = true;
     const savedSpeed = readSession(VIEWER_SESSION_KEY)?.speed;
@@ -340,11 +348,13 @@ export default function Trainer() {
         const state = review.current;
         started ??= time - state.progress * duration;
         state.progress = Math.min(1, Math.max(0, (time - started) / duration));
+        setCurrentReviewMove(state.progress > 0 ? state.step : completedTurn(state.step));
         viewer.current?.setPuzzle(3, state.frames[state.step], mask.current,
           [{ move: moves[training.solution[state.step]], progress: state.progress }]);
         if (state.progress < 1) raf.current = requestAnimationFrame(tick);
         else {
           state.step++; state.progress = 0; setReviewStep(state.step);
+          setCurrentReviewMove(completedTurn(state.step));
           puzzle.current = state.frames[state.step];
           viewer.current?.setPuzzle(3, puzzle.current, mask.current);
           if (state.step === training.solution.length) { setPlaying(false); current.current.playing = false; }
@@ -364,7 +374,7 @@ export default function Trainer() {
       <section className="trainer-puzzle" aria-label="Training puzzle">
         <div className="trainer-scramble-row">
           <button type="button" className="trainer-scramble" aria-label="Physical cube scramble"
-            aria-haspopup="dialog" title="How to use this scramble" disabled={!training?.scramble?.length}
+            aria-haspopup="dialog" disabled={!training?.scramble?.length}
             onClick={() => {
               stopAnimation(); keyboard.engine.clear();
               if (!reviewing && puzzle.current) viewer.current?.setPuzzle(3, puzzle.current, mask.current);
@@ -388,9 +398,9 @@ export default function Trainer() {
           <div className="trainer-case-navigation"><button disabled={loading || caseIndex <= 0} onClick={() => openCase(caseIndex - 1)}>← Previous case</button><button className="solve" disabled={loading || !colors.length || (!any && !depths.length)} onClick={nextCase}>Next case →</button></div>
         </div>
         {revealed && training && <div className="trainer-solution">
-          <div className="trainer-solution-moves" aria-label="Solution moves">{training.solution.map((move, i) => <button key={i} className={reviewing && i < reviewStep ? 'played' : reviewing && i === reviewStep ? 'next' : ''} onClick={() => seekSolution(i + 1)}>{moveNamesForFrame(frame)[move]}</button>)}</div>
+          <WheelMoves as="div" className="trainer-solution-moves" aria-label="Solution moves" position={reviewStep} length={training.solution.length} onSeek={(destination) => seekSolution(destination, true)}>{training.solution.map((move, i) => <button key={i} aria-current={currentReviewMove === i ? 'step' : undefined} className={currentReviewMove === i ? 'current-move' : reviewing && i < reviewStep ? 'played' : ''} onClick={() => seekSolution(i + 1, true)}>{moveNamesForFrame(frame)[move]}</button>)}</WheelMoves>
           <div className="trainer-solution-controls">
-            <button aria-label="Back to scramble" onClick={() => seekSolution(0)}>↶</button>
+            <button aria-label="Back to scramble" onClick={() => seekSolution(0, true)}>↶</button>
             <button aria-label="Previous solution move" disabled={reviewStep === 0 && review.current.progress === 0} onClick={() => seekSolution(review.current.progress ? reviewStep : reviewStep - 1)}>‹</button>
             <button onClick={playSolution}>{playing ? 'Pause' : 'Play solution'}</button>
             <button aria-label="Next solution move" disabled={reviewStep === training.solution.length} onClick={() => seekSolution(reviewStep + 1)}>›</button>

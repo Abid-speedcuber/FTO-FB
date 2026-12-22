@@ -3,13 +3,18 @@ import { readSession, writeSession, VIEWER_SESSION_KEY } from "./session.js";
 import { DEFAULT_CIF_FRAME, frameForCamera, snappedViewRotation } from "./vendor/orientation.js";
 import { moveNamesForFrame } from "./view-notation.js";
 import { PuzzleViewer } from "./vendor/puzzle-viewer.js";
+import WheelMoves from "./WheelMoves.jsx";
+import { seekTiming, completedTurn, highlightedTurn } from "./playback-timeline.js";
 import {
   solvedState,
   applyMove,
   moves,
   candidateMask,
+  solutionMask,
+  stickerPositions,
 } from "./model/fto.js";
 export default function Viewer({
+  stickerBrightness,
   scramble,
   colors,
   mode,
@@ -34,6 +39,7 @@ export default function Viewer({
     index = useRef(0),
     playing = useRef(false);
   const [step, setStep] = useState(0),
+    [currentMove, setCurrentMove] = useState(null),
     [isPlaying, setPlaying] = useState(false),
     [speed, setSpeed] = useState([250, 500, 900].includes(saved?.speed) ? saved.speed : 500),
     [error, setError] = useState(""),
@@ -61,22 +67,25 @@ export default function Viewer({
     viewer.current?.cancelPlaybackAnimation();
     playing.current = false;
     setPlaying(false);
+    setCurrentMove(completedTurn(index.current + turnProgress.current));
     scheduleSave();
   };
-  const show = (i) => {
+  const show = (i, quick = false) => {
     halt();
     const from = index.current + turnProgress.current;
-    if (from !== i && Math.abs(from - i) <= 1) {
+    if (from !== i) {
       viewer.current?.animatePlayback(frames.current, mask.current, solution.moves.map((m) => moves[m]), from, i,
-        speed * Math.abs(from - i), (cursor) => {
+        seekTiming(from, i, speed, quick), (cursor) => {
           index.current = Math.floor(cursor); turnProgress.current = cursor - index.current;
           setStep(index.current);
+          setCurrentMove(highlightedTurn(cursor, from, i));
         }, scheduleSave);
       return;
     }
     index.current = i;
     turnProgress.current = 0;
     setStep(i);
+    setCurrentMove(completedTurn(i));
     viewer.current?.setPuzzle(3, frames.current[i], mask.current);
   };
   useEffect(() => {
@@ -125,7 +134,10 @@ export default function Viewer({
       frames.current.push(state);
     }
     const visibleColors = solution ? [solution.color] : setup ? colors : [];
-    mask.current = new Set(visibleColors.flatMap((color) => [...candidateMask(color, mode)]));
+    const relevant = new Set(visibleColors.flatMap((color) => [...candidateMask(color, mode)]));
+    mask.current = solution ? solutionMask(stickerPositions([...scramble, ...solution.moves]), solution.target) : relevant;
+    if (viewer.current) viewer.current.appearance = { trivial: relevant,
+      trivialBrightness: stickerBrightness.trivial / 100, nonTrivialBrightness: stickerBrightness.nonTrivial / 100 };
     const signature = JSON.stringify([scramble, colors, mode, setup, solution?.moves, solution?.color]);
     const restoring = firstFrame.current && saved?.signature === signature;
     const restoredStep = restoring && Number.isInteger(saved.step)
@@ -135,12 +147,18 @@ export default function Viewer({
       Number.isFinite(saved.progress) ? Math.max(0, Math.min(saved.progress, 1)) : 0;
     context.current = signature;
     setStep(restoredStep);
+    setCurrentMove(completedTurn(restoredStep));
     viewer.current?.setPuzzle(3, frames.current[restoredStep], mask.current,
       turnProgress.current ? [{ move: moves[solution.moves[restoredStep]], progress: turnProgress.current }] : []);
     if (solution && !firstFrame.current && active) raf.current = requestAnimationFrame(() => play());
     firstFrame.current = false;
     scheduleSave();
   }, [scramble, colors, mode, setup, solution, selectionKey]);
+  useEffect(() => {
+    if (!viewer.current?.appearance) return;
+    viewer.current.setStickerAppearance({ ...viewer.current.appearance,
+      trivialBrightness: stickerBrightness.trivial / 100, nonTrivialBrightness: stickerBrightness.nonTrivial / 100 });
+  }, [stickerBrightness]);
   useEffect(() => {
     if (!active) halt();
   }, [active]);
@@ -171,6 +189,7 @@ export default function Viewer({
       const p = Math.max(0, Math.min(1, (time - started) / speed)),
         i = index.current;
       turnProgress.current = p;
+      setCurrentMove(p > 0 ? i : completedTurn(i));
       scheduleSave();
       viewer.current?.setPuzzle(3, frames.current[i], mask.current, [
         { move: moves[solution.moves[i]], progress: p },
@@ -179,6 +198,7 @@ export default function Viewer({
         index.current++;
         turnProgress.current = 0;
         setStep(index.current);
+        setCurrentMove(completedTurn(index.current));
         viewer.current?.setPuzzle(
           3,
           frames.current[index.current],
@@ -219,14 +239,15 @@ export default function Viewer({
       </div>
       <div className="stage" ref={host} />
       {error && <p role="alert">{error}</p>}
-      <div className="timeline">
+      <WheelMoves as="div" className="timeline" position={step} length={solution?.moves.length ?? 0} onSeek={(destination) => show(destination, true)}>
         {solution ? (
           solution.moves.length ? (
             solution.moves.map((m, i) => (
               <button
                 key={i}
-                onClick={() => show(i + 1)}
-                className={i < step ? "played" : i === step ? "next" : ""}
+                onClick={() => show(i + 1, true)}
+                aria-current={currentMove === i ? "step" : undefined}
+                className={currentMove === i ? "current-move" : i < step ? "played" : ""}
               >
                 {moveNames[m]}
               </button>
@@ -235,12 +256,12 @@ export default function Viewer({
             <span>Already complete</span>
           )
         ) : null}
-      </div>
+      </WheelMoves>
       <div className="transport">
         <button
           title="Back to scramble"
           aria-label="Back to scramble"
-          onClick={() => show(0)}
+          onClick={() => show(0, true)}
           disabled={!solution}
         >
           ↶

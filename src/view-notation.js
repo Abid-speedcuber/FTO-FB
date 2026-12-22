@@ -21,6 +21,14 @@ export function formatAlgorithm(algorithm, frame = DEFAULT_CIF_FRAME) {
 export function formatHold(frame = DEFAULT_CIF_FRAME) {
   return `{${cifName[frame.up]},${cifName[frame.front]}}`;
 }
+// Describe the target using face labels in the current view, not original CIF.
+export function formatRelativeHold(current, target) {
+  const label = (face) => {
+    const normal = FACES.find((f) => f.name === face).normal;
+    return FACES[current.normals.findIndex((n) => n.every((v, i) => v === normal[i]))].name;
+  };
+  return `{${label(target.up)},${label(target.front)}}`;
+}
 export function parseHold(text) {
   let value = text.trim().toUpperCase();
   if (value.startsWith("{") || value.endsWith("}")) {
