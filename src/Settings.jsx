@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 
-export default function Settings({ stickerBrightness, onStickerBrightnessChange }) {
+export default function Settings({ stickerBrightness, onStickerBrightnessChange, trainerDisplay, onTrainerDisplayChange }) {
   const dialog = useRef(null);
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || "dark");
 
@@ -54,6 +54,13 @@ export default function Settings({ stickerBrightness, onStickerBrightnessChange 
               <input type="range" min="0" max="100" step="1" value={stickerBrightness[key]}
                 aria-label={`${label} brightness`} onChange={(event) => onStickerBrightnessChange({ ...stickerBrightness, [key]: +event.target.value })} />
             </label>)}
+        </section>
+        <section className="trainer-display-settings">
+          <h3>Trainer</h3>
+          <label><input type="checkbox" checked={trainerDisplay.hideScramble}
+            onChange={(event) => onTrainerDisplayChange({ ...trainerDisplay, hideScramble: event.target.checked })} />Don't show scramble</label>
+          <label><input type="checkbox" checked={trainerDisplay.hideScramble || trainerDisplay.hideHowTo} disabled={trainerDisplay.hideScramble}
+            onChange={(event) => onTrainerDisplayChange({ ...trainerDisplay, hideHowTo: event.target.checked })} />Hide "How to scramble"</label>
         </section>
         <div className="trainer-settings">
           <h3>Trainer keybindings</h3>

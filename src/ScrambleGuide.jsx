@@ -43,7 +43,7 @@ function SetupDiagram({ pattern, title }) {
 }
 
 const identityPalette = Array.from({ length: 8 }, (_, i) => i);
-const titles = ['First center setup', 'Arrow block and FC+1 setup', 'After scrambling', 'Keep track of your pieces', 'A dedicated training FTO'];
+const titles = ['First center setup', 'Arrow block and FC+1 setup', 'After scrambling', 'Before you start', 'A dedicated training FTO'];
 
 export default function ScrambleGuide({ training, onClose }) {
   const dialog = useRef(), body = useRef(), [catalog, setCatalog] = useState(null), [arrowExample, setArrowExample] = useState(null),
@@ -90,6 +90,9 @@ export default function ScrambleGuide({ training, onClose }) {
           {diagrams ? <figure className="scramble-center-setup"><SetupDiagram pattern={diagrams.center} title="First center starting hold" /></figure> : <p role="status">{error || 'Loading diagram…'}</p>}
         </>}
         {slide === 1 && <>
+          <p>Hold your solved Arrow block or FC+1 on the <strong>Front face</strong>, with the solved triple along the <strong>Up layer</strong>.</p>
+          <p>Place the remaining triangles of the triple’s colors on the <strong>Left and Right faces</strong> as shown: all three triangles on the Left face should be the same color, and likewise on the Right.</p>
+          <p>Also for Arrow-blocks, solve the other 2 triangles of the FC color with the large trap as well.</p>
           <div className="scramble-setup-tabs" role="tablist" aria-label="Setup type">
             {['arrow', 'fc+1'].map((mode, index) => <button type="button" role="tab" key={mode} id={`setup-tab-${mode}`}
               aria-selected={example === mode} aria-controls="scramble-setup-panel" tabIndex={example === mode ? 0 : -1}
@@ -106,22 +109,23 @@ export default function ScrambleGuide({ training, onClose }) {
             <figure><SetupDiagram pattern={diagrams.pseudo} title="Flipped pseudo triplet setup" /><figcaption><strong>Flipped triplet</strong><span>Pseudo arrow block / Pseudo FC+1</span></figcaption></figure>
           </div> : <p role="status">{error || 'Loading diagrams…'}</p>}
           </div>
-          <div className="scramble-guide-notice"><strong>Important: before scrambling</strong><span>Place the unwanted × triangles exactly as shown. The three triangles of each relevant color must start on the same face.</span></div>
+          <div className="scramble-guide-notice"><strong>Important</strong><span>You must put the duplicated triangles as shown before scrambling. This lets the scramble sequence place them in a special formation that makes the intended pieces easy to identify. Otherwise, you may confuse the pieces or end up solving an unintended case. Or just use a modified puzzle dedicated for training :)</span></div>
         </>}
         {slide === 2 && <>
-          <p>A scrambled Arrow block on an unmodified FTO. <strong>Do not use the × triangles</strong> in your solution.</p>
+          <p>Here is what a scrambled Arrow-Block on an unmodified FTO looks like. Drag the representation below to look around the puzzle. </p>
+          <p>The key thing to notice here is the two unwanted triangles of each color <strong>finish together on the same face</strong> and they are <strong>marked with a "×"</strong> in this diagram. After scrambling you wanna locate these pairs, and plan your solutions ignoring them. </p>
+          <p>The intended triangle is elsewhere, without a same colored twin in its face.</p>
           {arrowExample ? <ScrambleGuideExample example={arrowExample} palette={palette} /> : <p role="status">{error || 'Loading example…'}</p>}
-          <p className="scramble-slide-caption">The two unwanted triangles of each color finish together on one face. The intended triangle is elsewhere, without a same-color twin.</p>
         </>}
         {slide === 3 && <>
-          <ul className="scramble-guide-rules">
-            <li><strong>Reset before every scramble.</strong> Rebuild the shown starting setup; do not scramble from the previous case’s finish.</li>
-            <li><strong>Use the same physical pieces.</strong> The unwanted pairs may split while solving. Their pieces stay unwanted.</li>
-            <li><strong>Use the shown edges and triplet.</strong> Matching for ordinary training, flipped for pseudo training. The rest of the puzzle does not need to be solved.</li>
+          <ul className="scramble-guide-checklist">
+            <li><strong>Restore starting setup each time:</strong> Make sure you rebuild the starting setup each time before scrambling and not scramble right away after solving the previous case.</li>
+            <li><strong>Hold the puzzle correctly:</strong> Put your center on <strong>Front</strong>. For Arrow block/FC+1, put the matching or flipped triple along the <strong>Up</strong> layer before scrambling.</li>
+            <li><strong>Keep track of the intended pieces:</strong> Find the unwanted pairs after scrambling, then follow the same intended pieces throughout your solve. The unintended triangles will not remained paired the whole solve. Make sure you plan your entire solve in inspection or else you'll most probably not be able to keep track of everything.</li>
           </ul>
         </>}
         {slide === 4 && <>
-          <p>A dedicated training FTO lets you spend more time solving and less time tracking duplicate triangles.</p>
+          <p>A dedicated training FTO lets you spend more time solving and less time tracking duplicate triangles and do massive set up rituals.</p>
           <ul className="scramble-guide-rules">
             <li><strong>Quick, temporary mod:</strong> use opaque tape to mask the unwanted pieces, or mark the intended pieces.</li>
             <li><strong>Replacement pieces:</strong> swap unwanted triangles for black 3D-printed pieces or distinguishable triangles from another orbit or a spare FTO.</li>

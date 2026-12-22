@@ -992,6 +992,10 @@ select:disabled {
 .trainer-solution p { width: 100%; margin: 0; font-size: 12px; color: var(--muted); }
 .trainer-settings { margin-top: 24px; border-top: 1px solid var(--border); }
 .trainer-settings h3 { font-size: 15px; }
+.trainer-display-settings { margin-top: 24px; border-top: 1px solid var(--border); }
+.trainer-display-settings h3 { font-size: 15px; }
+.trainer-display-settings label { display: flex; align-items: center; gap: 8px; margin: 14px 0; font-size: 14px; }
+.trainer-display-settings label:has(input:disabled) { color: var(--muted); }
 .trainer-settings a { color: var(--accent); }
 @media (max-width: 760px) {
   .trainer-layout { grid-template-columns: minmax(0, 1fr); }
@@ -1155,6 +1159,8 @@ select:disabled {
 .scramble-guide-navigation nav button[aria-current] { background: var(--accent); }
 .scramble-guide-page { color: var(--muted); white-space: nowrap; font-size: 13px; }
 .scramble-guide-rules { display: grid; gap: 16px; }
+.scramble-guide-body .scramble-guide-checklist { list-style: disc; padding-left: 23px; margin: 28px 0; display: grid; gap: 26px; }
+.scramble-guide-body .scramble-guide-checklist li { margin: 0; padding-left: 3px; }
 @media (max-width: 600px) {
   .scramble-guide-navigation { padding: 12px 16px; gap: 10px; }
   .scramble-guide-navigation > button { padding: 7px 10px; font-size: 14px; }

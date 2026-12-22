@@ -58,7 +58,7 @@ export class TrainerCaseSource {
         reject(new Error('Case generation failed. Please try again.'));
       };
       const catalogKey = `${settings.mode}/${Math.min(depth, 4)}`,
-        payload = { mode: settings.mode, depth, colors: settings.colors };
+        payload = { mode: settings.mode, depth, colors: settings.colors, includeScramble: settings.includeScramble !== false };
       if (depth !== 'any') {
         payload.catalogKey = catalogKey;
         if (!this.catalogs.has(catalogKey)) payload.entries = entries;

@@ -21,7 +21,7 @@ import { readSession, writeSession, VIEWER_SESSION_KEY } from './session.js';
 const slots = new Map(solved.map((s) => [slotKey(s.vertices), s.id]));
 const MODES = [['center', 'Centers'], ['arrow', 'Arrow block'], ['pseudo-arrow', 'Pseudo arrow block'], ['fc+1', 'FC+1'], ['pseudo-fc+1', 'Pseudo FC+1']];
 
-export default function Trainer() {
+export default function Trainer({ hideScramble = false, hideHowTo = false }) {
   const [saved] = useState(() => readSession('fto-trainer'));
   const [mode, setMode] = useState(MODES.some(([id]) => id === saved?.mode) ? saved.mode : 'center');
   const [depths, setDepths] = useState(() => [3, 4, 5].filter((d) => (saved?.depths ?? [3]).includes(d)));
@@ -40,6 +40,7 @@ export default function Trainer() {
   const caseHistory = useRef([]), review = useRef({ frames: [], step: 0, progress: 0 });
   const [backStickers, setBackStickers] = useState(true);
   const host = useRef(), viewer = useRef(), job = useRef(0), caseSource = useRef();
+  const previousHideScramble = useRef(hideScramble);
   caseSource.current ??= new TrainerCaseSource();
   const puzzle = useRef(), mask = useRef(), history = useRef([]), future = useRef([]), current = useRef();
   const raf = useRef(), queue = useRef([]), animating = useRef(false), playback = useRef(null);
@@ -199,9 +200,17 @@ export default function Trainer() {
     writeSession('fto-trainer', { mode, depths, any, hint, colors, keyboardPopup });
   }, [mode, depths, any, hint, colors, keyboardPopup]);
   useEffect(() => {
-    caseSource.current.configure({ mode, depths, any, colors });
+    caseSource.current.configure({ mode, depths, any, colors, includeScramble: !hideScramble });
     caseHistory.current = []; setCaseIndex(-1); generateCase();
   }, [mode, depths, any, colors]);
+  useEffect(() => {
+    if (previousHideScramble.current === hideScramble) return;
+    previousHideScramble.current = hideScramble;
+    ++job.current;
+    caseSource.current.configure({ mode, depths, any, colors, includeScramble: !hideScramble });
+    if (current.current.loading || !current.current.training || (!hideScramble && !current.current.training.scramble?.length)) generateCase();
+    else caseSource.current.prepare();
+  }, [hideScramble]);
   useEffect(() => { if (training) reset(); }, [training]);
   useEffect(() => {
     let revision = 0;
@@ -377,15 +386,17 @@ export default function Trainer() {
     </select></label></div>
     <div className="trainer-layout">
       <section className="trainer-puzzle" aria-label="Training puzzle">
-        <div className="trainer-scramble-row">
+        {!hideScramble && <div className="trainer-scramble-row">
+          {!!training?.scramble?.length && <>
           <button type="button" className="trainer-scramble" aria-label="Physical cube scramble"
             aria-haspopup="dialog" disabled={!training?.scramble?.length}
             onClick={openScrambleGuide}>
             {training?.scramble?.map((move) => moves[move].name).join(' ') ?? ''}
           </button>
-          <button type="button" className="trainer-scramble-help" aria-haspopup="dialog" disabled={!training?.scramble?.length}
-            onClick={openScrambleGuide}>How to scramble</button>
-        </div>
+          {!hideHowTo && <button type="button" className="trainer-scramble-help" aria-haspopup="dialog"
+            onClick={openScrambleGuide}>How to scramble</button>}
+          </>}
+        </div>}
         <div className="trainer-stage" ref={host} />
         <div className="trainer-status" role="status" aria-live="polite">
           {loading ? 'Preparing…' : !colors.length ? 'Select a color.' : !depths.length && !any ? 'Select a move length.' : reviewing ? '' : complete ? 'Solved!' : training ? (over ? 'Move limit exceeded.' : hint ? `Find a solution in ${training.solution.length} moves.` : '') : ''}

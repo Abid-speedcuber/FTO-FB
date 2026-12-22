@@ -107,3 +107,18 @@ test('any-depth prefetch skips catalogs and empty selections do not start work',
   assert.deepEqual(await next.promise, { any: true });
   source.dispose();
 });
+
+test('hiding scrambles cancels physical preparation and excludes it from all subsequent prefetches', async () => {
+  const { source, workers } = fixture();
+  const physical = source.prepare(); await flush();
+  assert.equal(workers[0].requests[0].includeScramble, true);
+  source.configure({ ...settings, includeScramble: false });
+  await assert.rejects(physical.promise, { name: 'AbortError' });
+  assert.ok(workers[0].terminated);
+  const virtual = source.prepare(); await flush();
+  assert.equal(workers[1].requests[0].includeScramble, false);
+  workers[1].reply({ case: { virtual: true } }); await virtual.promise;
+  source.consume(virtual);
+  assert.equal(workers[1].requests[1].includeScramble, false);
+  source.dispose();
+});

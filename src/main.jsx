@@ -14,6 +14,7 @@ import Trainer from "./Trainer.jsx";
 import { SOLVER_SESSION_KEY, SOLVER_MODES, readSession, packSolverSession, unpackSolverSession } from "./session.js";
 import { useSession } from "./use-session.js";
 import { readStickerBrightness, saveStickerBrightness } from "./sticker-brightness.js";
+import { readTrainerDisplay, saveTrainerDisplay } from "./trainer-display.js";
 import { FACES, names, parseScramble } from "./model/fto.js";
 import "./style.css";
 
@@ -22,6 +23,7 @@ const scrambleKey = (scramble) => scramble.join(",");
 
 function App() {
   const [stickerBrightness, setStickerBrightness] = useState(readStickerBrightness);
+  const [trainerDisplay, setTrainerDisplay] = useState(readTrainerDisplay);
   const holdInput = useRef();
   const [frame, setFrame] = useState(DEFAULT_CIF_FRAME);
   const [viewRequest, setViewRequest] = useState(null);
@@ -185,6 +187,8 @@ function App() {
           </select>
           <Settings stickerBrightness={stickerBrightness} onStickerBrightnessChange={(value) => {
             setStickerBrightness(value); saveStickerBrightness(value);
+          }} trainerDisplay={trainerDisplay} onTrainerDisplayChange={(value) => {
+            setTrainerDisplay(value); saveTrainerDisplay(value);
           }} />
         </div>
       </header>
@@ -397,7 +401,7 @@ function App() {
         </section>
       </main>
       {casesOpened && <CaseList visible={view === "cases"} />}
-      {view === "trainer" && <Trainer />}
+      {view === "trainer" && <Trainer hideScramble={trainerDisplay.hideScramble} hideHowTo={trainerDisplay.hideHowTo} />}
     </>
   );
 }
