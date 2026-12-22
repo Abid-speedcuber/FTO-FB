@@ -4,7 +4,7 @@
   --control: #20252c;
   --border: #3a424d;
   --border-hover: #8c99a8;
-  --focus: #addc83;
+  --focus: #8c99a8;
   --muted: #93a1af;
   --secondary: #b1b9c3;
   --input: #171c22;
@@ -54,10 +54,10 @@ button:disabled {
   opacity: 0.35;
 }
 button:focus-visible,
-#scramble:focus-visible,
+input:not(.hold-input):focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  outline: 1px solid var(--focus);
+  outline-offset: 2px;
 }
 main {
   width: 100%;
@@ -397,7 +397,7 @@ select {
   cursor: pointer;
 }
 .swatch:has(input:focus-visible) {
-  box-shadow: 0 0 0 6px var(--accent-border);
+  box-shadow: 0 0 0 2px var(--focus);
 }
 .swatch:has(input:disabled) {
   opacity: 0.35;
@@ -530,11 +530,11 @@ select {
   min-height: 300px;
 }
 .case-card.focused {
-  border-color: var(--accent);
+  border-color: var(--border-hover);
 }
 .case-card:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
+  outline: 1px solid var(--focus);
+  outline-offset: 2px;
 }
 .case-copy {
   min-width: 0;
@@ -658,7 +658,7 @@ select {
   --control: #f4f6f8;
   --border: #c5cdd5;
   --border-hover: #6b7886;
-  --focus: #497a27;
+  --focus: #6b7886;
   --muted: #596775;
   --secondary: #465461;
   --input: #ffffff;
@@ -925,7 +925,7 @@ select:disabled {
   outline: none;
 }
 .hold-field:focus-within {
-  outline: 2px solid var(--focus);
+  outline: 1px solid var(--focus);
   outline-offset: 2px;
 }
 .hold-field:has(.hold-input[aria-invalid="true"]) {
@@ -1020,7 +1020,7 @@ select:disabled {
 .trainer-keyboard-keys { position: relative; min-height: 0; flex: 1; }
 .trainer-keyboard-keys button { position: absolute; display: grid; place-items: center; min-width: 0; padding: 1px; overflow: hidden; touch-action: none; user-select: none; border-radius: 4px; font-size: clamp(6px, 1.8cqw, 15px); font-weight: 600; line-height: 1.05; }
 .trainer-keyboard-keys button span { white-space: pre-line; overflow-wrap: anywhere; }
-.trainer-keyboard-keys button.pressed { background: var(--accent-wash); border-color: var(--accent); }
+.trainer-keyboard-keys button.pressed { background: var(--accent-wash); border-color: var(--border-hover); }
 .trainer-keyboard-keys .iso-enter { clip-path: polygon(22% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 22% 50%); }
 .trainer-keyboard-resize { position: absolute; right: 0; bottom: 0; width: 26px; height: 26px; cursor: nwse-resize; touch-action: none; }
 .trainer-keyboard-resize::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); }
@@ -1099,7 +1099,7 @@ select:disabled {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.trainer-scramble:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
+.trainer-scramble:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .scramble-guide {
   width: min(880px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);

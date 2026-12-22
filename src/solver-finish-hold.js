@@ -9,5 +9,6 @@ export function solverFinishHold(solution, mode) {
 }
 export function solverFinishMarker(solution, mode, frame) {
   const marker = formatRelativeHold(frame, solverFinishHold(solution, mode));
+  if (mode === "fc") return marker.slice(1, -1).split(",")[1];
   return marker === "{U,F}" ? "" : marker;
 }

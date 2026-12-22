@@ -14,7 +14,7 @@ test('all solver modes and colors finish with their center facing front and thei
       const front = FACES.findIndex((face) => face.name === hold.front);
       assert.ok(target.firstCenter.filter(([slot, paint]) => centers.has(slot) && paint === color)
         .every(([slot]) => Math.floor(slot / 9) === front));
-      assert.equal(solverFinishMarker(solution, mode, hold), '');
+      assert.equal(solverFinishMarker(solution, mode, hold), mode === 'fc' ? 'F' : '');
       if (mode === 'fc') continue;
       const slots = new Set(target.plusOne.map(([slot]) => slot)), corner = pieces.find((p) => p.length === 4 && p.every((slot) => slots.has(slot)));
       const tip = solved[corner[0]].vertices.find((point) => point.some((v) => Math.abs(v) === 3));
@@ -30,7 +30,15 @@ test('solver markers are relative to the live camera hold, including empty solut
     const solution = { target: goalsFor(0, mode)[0], color: 0, moves: [] }, target = solverFinishHold(solution, mode);
     for (const frame of FRAMES) {
       const relative = formatRelativeHold(frame, target);
-      assert.equal(solverFinishMarker(solution, mode, frame), relative === '{U,F}' ? '' : relative);
+      assert.equal(solverFinishMarker(solution, mode, frame), mode === 'fc' ? relative.slice(1, -1).split(',')[1]
+        : relative === '{U,F}' ? '' : relative);
     }
+  }
+});
+
+test('First center solver destinations depend only on the front face, not the finishing roll', () => {
+  for (const target of goalsFor(0, 'fc')) {
+    const solution = { target, color: 0, moves: [] }, hold = solverFinishHold(solution, 'fc');
+    for (const frame of FRAMES.filter((frame) => frame.front === hold.front)) assert.equal(solverFinishMarker(solution, 'fc', frame), 'F');
   }
 });
