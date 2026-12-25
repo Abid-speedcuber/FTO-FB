@@ -14,6 +14,7 @@ import {
   stickerPositions,
 } from "./model/fto.js";
 export default function Viewer({
+  sessionKey = VIEWER_SESSION_KEY,
   stickerBrightness,
   scramble,
   colors,
@@ -21,6 +22,7 @@ export default function Viewer({
   setup,
   solution,
   selectionKey,
+  startAt = 0,
   active = true,
   onFrameChange,
   onViewInteraction,
@@ -31,7 +33,7 @@ export default function Viewer({
   frameCallback.current = onFrameChange;
   interactionCallback.current = onViewInteraction;
   const moveNames = moveNamesForFrame(frame);
-  const [saved] = useState(() => readSession(VIEWER_SESSION_KEY));
+  const [saved] = useState(() => readSession(sessionKey));
   const host = useRef(),
     viewer = useRef(),
     frames = useRef([]),
@@ -53,7 +55,7 @@ export default function Viewer({
     saveLatest = useRef();
   saveLatest.current = () => {
     if (!context.current || !viewer.current) return;
-    writeSession(VIEWER_SESSION_KEY, {
+    writeSession(sessionKey, {
       signature: context.current, step: index.current, progress: turnProgress.current,
       camera: viewer.current.view(), speed, backStickers,
     });
@@ -141,7 +143,7 @@ export default function Viewer({
     const signature = JSON.stringify([scramble, colors, mode, setup, solution?.moves, solution?.color]);
     const restoring = firstFrame.current && saved?.signature === signature;
     const restoredStep = restoring && Number.isInteger(saved.step)
-      ? Math.max(0, Math.min(saved.step, frames.current.length - 1)) : 0;
+      ? Math.max(0, Math.min(saved.step, frames.current.length - 1)) : Math.min(startAt, frames.current.length - 1);
     index.current = restoredStep;
     turnProgress.current = restoring && restoredStep < (solution?.moves.length ?? 0) &&
       Number.isFinite(saved.progress) ? Math.max(0, Math.min(saved.progress, 1)) : 0;
@@ -153,7 +155,7 @@ export default function Viewer({
     if (solution && !firstFrame.current && active) raf.current = requestAnimationFrame(() => play());
     firstFrame.current = false;
     scheduleSave();
-  }, [scramble, colors, mode, setup, solution, selectionKey]);
+  }, [scramble, colors, mode, setup, solution, selectionKey, startAt]);
   useEffect(() => {
     if (!viewer.current?.appearance) return;
     viewer.current.setStickerAppearance({ ...viewer.current.appearance,
@@ -259,7 +261,7 @@ export default function Viewer({
       </WheelMoves>
       <div className="transport">
         <button
-          title="Back to scramble"
+
           aria-label="Back to scramble"
           onClick={() => show(0, true)}
           disabled={!solution}
@@ -267,7 +269,7 @@ export default function Viewer({
           ↶
         </button>
         <button
-          title="Previous move"
+
           aria-label="Previous move"
           disabled={!step && !turnProgress.current}
           onClick={() => show(turnProgress.current ? step : step - 1)}
@@ -282,7 +284,7 @@ export default function Viewer({
           {isPlaying ? "Ⅱ Pause" : "▶ Play"}
         </button>
         <button
-          title="Next move"
+
           aria-label="Next move"
           disabled={!solution || step === solution.moves.length}
           onClick={() => show(step + 1)}

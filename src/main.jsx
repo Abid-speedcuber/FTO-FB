@@ -11,6 +11,8 @@ import SolverFilters from "./SolverFilters.jsx";
 import { filteredSolutions, mergeSolutions, categoryDepths, completeSolutionTargets } from "./model/goal-filters.js";
 import Settings from "./Settings.jsx";
 import Trainer from "./Trainer.jsx";
+import FBPlanner from "./FBPlanner.jsx";
+import ScrambleInput from "./ScrambleInput.jsx";
 import { SOLVER_SESSION_KEY, SOLVER_MODES, readSession, packSolverSession, unpackSolverSession } from "./session.js";
 import { useSession } from "./use-session.js";
 import { readStickerBrightness, saveStickerBrightness } from "./sticker-brightness.js";
@@ -182,6 +184,7 @@ function App() {
             }}
           >
             <option value="solver">Solver</option>
+            <option value="planner">FB planner</option>
             <option value="cases">Case list</option>
             <option value="trainer">Trainer</option>
           </select>
@@ -197,33 +200,7 @@ function App() {
           <label htmlFor="scramble">
             Scramble
           </label>
-          <input
-            type="text"
-            id="scramble"
-            autoComplete="off"
-            autoCapitalize="off"
-            onPaste={(e) => {
-              const pasted = e.clipboardData.getData("text/plain");
-              if (!/[\r\n\t]/.test(pasted)) return;
-              e.preventDefault();
-              const input = e.currentTarget,
-                start = input.selectionStart ?? text.length,
-                end = input.selectionEnd ?? text.length;
-              const normalized = pasted.replace(/\s+/g, " ");
-              setText(text.slice(0, start) + normalized + text.slice(end));
-              requestAnimationFrame(() =>
-                input.setSelectionRange(
-                  start + normalized.length,
-                  start + normalized.length,
-                ),
-              );
-            }}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            disabled={busy}
-            spellCheck="false"
-            placeholder="Scramble"
-          />
+          <ScrambleInput id="scramble" value={text} onValueChange={setText} disabled={busy} />
           <div className="toolbar">
             <fieldset disabled={busy} aria-label="Block colors">
               <legend>
@@ -402,6 +379,7 @@ function App() {
       </main>
       {casesOpened && <CaseList visible={view === "cases"} />}
       {view === "trainer" && <Trainer hideScramble={trainerDisplay.hideScramble} hideHowTo={trainerDisplay.hideHowTo} />}
+      {view === "planner" && <FBPlanner stickerBrightness={stickerBrightness} />}
     </>
   );
 }

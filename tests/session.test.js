@@ -25,6 +25,10 @@ test("interrupted searches restore incomplete results without remaining busy", (
   assert.match(restored.message, /incomplete/);
   assert.deepEqual(restored.solutions, session.solutions);
 });
+test("the planner view survives session restore alongside the other app modes", () => {
+  for (const view of ['solver', 'planner', 'cases', 'trainer'])
+    assert.equal(unpackSolverSession(packSolverSession({ ...session, view })).view, view);
+});
 test("invalid stored data is rejected and invalid selection/pages are clamped", () => {
   assert.equal(unpackSolverSession(null), null);
   assert.equal(unpackSolverSession({}), null);

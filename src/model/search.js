@@ -299,6 +299,7 @@ function searchProjections(
     firstSolution = false,
     timeLimitMs = Infinity,
     initialLastFace = -1,
+    acceptTargets = (_path, targets) => targets,
   } = {},
 ) {
   let nodes = 0,
@@ -314,7 +315,7 @@ function searchProjections(
     if ((nodes & 262143) === 0) onProgress({ depth, nodes, count });
     if (bound(s) > remaining) return;
     if (!remaining) {
-      const targets = goal(s);
+      const targets = acceptTargets(path, goal(s));
       if (targets.length) {
         count++;
         onSolution({ moves: [...path], target: targets[0], targets });
