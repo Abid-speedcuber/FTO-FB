@@ -171,7 +171,7 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
           timeLimitMs: level >= 12 ? 1200 : 300, maxNodes: level >= 12 ? 700000 : 160000, firstSolution: true,
           onSolution: (solution) => { found = solution; } });
       } catch (error) { if (!limitReached(error)) throw error; }
-      let readable = found ? analyzeContinuation([...scramble, ...plan.startMoves], found.moves, plan.color, found.target, continuationMode, level, plan.startMoves.length) : null;
+      let readable = found ? analyzeContinuation([...scramble, ...plan.startMoves], found.moves, plan.color, found.target, continuationMode, level, plan.startMoves.length, plan.startTarget) : null;
       if (horizon === 'fb' && level <= 11 && (!found || !readable.allowed)) {
         let middle = null, finish = null;
         const middleTables = await getTables(plan.color, 'pseudo-fc+1');
@@ -181,7 +181,7 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
         } catch (error) { if (!limitReached(error)) throw error; }
         if (finish) {
           const alternative = { moves: [...middle.moves, ...finish.moves], target: finish.target },
-            explanation = analyzeContinuation([...scramble, ...plan.startMoves], alternative.moves, plan.color, finish.target, 'fb', level, plan.startMoves.length);
+            explanation = analyzeContinuation([...scramble, ...plan.startMoves], alternative.moves, plan.color, finish.target, 'fb', level, plan.startMoves.length, plan.startTarget);
           if (explanation.allowed) { found = alternative; readable = explanation; }
         }
       }
@@ -222,7 +222,7 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
               firstSolution: true, onSolution: (s) => { finish = s; } });
           } catch (error) { if (!limitReached(error)) throw error; }
           if (!finish) continue;
-          const explanation = analyzeContinuation([...scramble, ...variant.path], finish.moves, base.color, finish.target, continuationMode, level, variant.path.length);
+          const explanation = analyzeContinuation([...scramble, ...variant.path], finish.moves, base.color, finish.target, continuationMode, level, variant.path.length, source.target);
           if (!explanation.allowed) continue;
           const plan = { ...base, id: `${base.id}:influence:${variant.gap}:${variant.inserted.join('.')}`,
             construction: undefined,

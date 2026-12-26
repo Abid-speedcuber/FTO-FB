@@ -114,6 +114,20 @@ export function formationName(formation) {
       ...formation.pattern.filter(([slot]) => !['triple', 'half-triple'].includes(formation.kind) && kindAt.get(slot) !== 1)].map(([, color]) => color))];
   return `${colors.map((c) => names[c]).join('–')} ${label}`;
 }
+
+export function preservesTriples(trace, identities, level) {
+  const allowance = level >= 6 ? 1 : 0;
+  for (const identity of identities) {
+    let formed = false, missing = 0;
+    for (const state of trace) {
+      const intact = state.formations.some((f) => f.kind === 'triple' && f.identity === identity);
+      if (intact) formed = true;
+      else if (formed && ++missing > allowance) return false;
+    }
+    if (formed && !trace.at(-1).formations.some((f) => f.kind === 'triple' && f.identity === identity)) return false;
+  }
+  return true;
+}
 export function plannerTrace(scramble, path, color) {
   const bank = plannerBank(color), positions = stickerPositions(scramble), result = [];
   let current = positions, paint = colorsAt(current);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { plannerBank, startCategory, matchesPattern, plannerTrace, detectFormations } from '../src/model/planner-formations.js';
+import { plannerBank, startCategory, matchesPattern, plannerTrace, detectFormations, preservesTriples } from '../src/model/planner-formations.js';
 import { plannerProfile, moveCost, analyzeStart, scorePlan } from '../src/model/planner-analysis.js';
 import { obviousConstructions, diamondCrescents, spikesConstructions } from '../src/model/planner-construction.js';
 import { conjoinedDiamonds, crescentSetupAllowed, everyMoveChangesPattern } from '../src/model/planner-crescent.js';
@@ -19,6 +19,31 @@ const pieces = physicalGroups(), tables = new Map(), getTables = async (color, m
 };
 const fixture = parseScramble("B R' D' B BR' B' BR' B L R' B L B' BR' D R L B' R' D' U' B' U' L BL' U BL");
 let beginnerPlans;
+test('PAB finishes keep the original triple and retain two explicit triple steps', async () => {
+  const scramble = parseScramble("L B' R' D' R' B' D' B' F L F' D L F' L' F' L F R' BL' L BR' B' L' R");
+  const notation = moveNamesForFrame(parseHold('{L,R}'));
+  const inHold = (alg) => alg.split(' ').map((move) => notation.indexOf(move));
+  const moves = inHold("D' F L' R' F L BR' BL'");
+  const current = [...scramble, ...moves], [checkpoint] = plannerTrace(current, [], 0);
+  const target = goalsFor(0, 'pseudo-fc+1').find((goal) => matchesPattern(checkpoint.paint, goal.first));
+  const [triple] = checkpoint.formations.filter((formation) => formation.kind === 'triple');
+  const bad = inHold("BR R' BR B BR' D'");
+  assert.equal(preservesTriples(plannerTrace(current, bad, 0), [triple.identity], 1), false);
+  const present = { formations: [triple] }, missing = { formations: [] };
+  assert.equal(preservesTriples([present, missing, present], [triple.identity], 1), false);
+  assert.equal(preservesTriples([present, missing, present], [triple.identity], 6), true);
+  assert.equal(preservesTriples([present, missing, missing, present], [triple.identity], 6), false);
+
+  const branches = await planContinuation({ scramble, node: { moves, target, color: 0, finalMode: 'pseudo-fc+1' },
+    getTables, level: 1, extended: true });
+  assert.ok(branches.length);
+  for (const branch of branches) {
+    assert.equal(branch.finalMode, 'fb');
+    assert.equal(branch.breakdown.length, 2);
+    assert.deepEqual(branch.breakdown.flatMap((step) => step.moves), branch.segment);
+    assert.ok(preservesTriples(plannerTrace(current, branch.segment, 0), [triple.identity], 1));
+  }
+});
 test('a short PAB compares an inserted setup and the direct route at the same next checkpoint', async () => {
   const scramble = parseScramble("L B' R' D' R' B' D' B' F L F' D L F' L' F' L F R' BL' L BR' B' L' R");
   const startMoves = parseScramble("L' B");

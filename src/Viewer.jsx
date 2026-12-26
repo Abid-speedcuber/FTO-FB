@@ -23,6 +23,7 @@ export default function Viewer({
   solution,
   selectionKey,
   startAt = 0,
+  movePresentation,
   active = true,
   onFrameChange,
   onViewInteraction,
@@ -244,16 +245,20 @@ export default function Viewer({
       <WheelMoves as="div" className="timeline" position={step} length={solution?.moves.length ?? 0} onSeek={(destination) => show(destination, true)}>
         {solution ? (
           solution.moves.length ? (
-            solution.moves.map((m, i) => (
+            solution.moves.map((m, i) => {
+              const presentation = movePresentation?.(i);
+              return (
               <button
                 key={i}
                 onClick={() => show(i + 1, true)}
                 aria-current={currentMove === i ? "step" : undefined}
-                className={currentMove === i ? "current-move" : i < step ? "played" : ""}
+                aria-label={presentation === 'planner-setup-move' ? `${moveNames[m]}, setup move` : undefined}
+                className={[currentMove === i ? "current-move" : i < step ? "played" : "", presentation].filter(Boolean).join(" ")}
               >
                 {moveNames[m]}
               </button>
-            ))
+              );
+            })
           ) : (
             <span>Already complete</span>
           )

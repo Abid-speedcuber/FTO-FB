@@ -3,7 +3,7 @@ import { formatAlgorithm } from './view-notation.js';
 
 const checkpointKey = (node) => `${node.finalMode}:${node.moves.join('.')}`;
 
-export default function PlannerContinuations({ node, scramble, frame, onSelect, previewSecond = false }) {
+export default function PlannerContinuations({ node, scramble, frame, level, onSelect, previewSecond = false }) {
   const [open, setOpen] = useState(false);
   const [trail, setTrail] = useState([]);
   const [results, setResults] = useState({});
@@ -32,7 +32,7 @@ export default function PlannerContinuations({ node, scramble, frame, onSelect, 
       if (data.type === 'error') finish([], data.message);
     };
     task.onerror = () => finish([], 'Continuation search failed.');
-    task.postMessage({ type: 'continuation', scramble, node: checkpoint, extended,
+    task.postMessage({ type: 'continuation', scramble, node: checkpoint, level, extended,
       previewSecond: checkpoint === node && previewSecond });
   }
 

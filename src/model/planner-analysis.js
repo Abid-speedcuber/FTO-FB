@@ -1,11 +1,11 @@
 import { solved, names, solutionMask, stickerPositions, goalsFor } from './fto.js';
 import { leadingFaceAdjustments } from './center-adjustments.js';
-import { plannerTrace, formationName, startCategory, matchesPattern, centerEdgeFaces, largeTargetsExistingEdge } from './planner-formations.js';
+import { plannerTrace, formationName, startCategory, matchesPattern, centerEdgeFaces, largeTargetsExistingEdge, preservesTriples } from './planner-formations.js';
 import { analyzeDiamondCrescent } from './planner-crescent.js';
 import { analyzePrimitiveCenter } from './planner-primitive.js';
 import { analyzeSpikes } from './planner-spikes.js';
 
-export const PLANNER_VERSION = 20;
+export const PLANNER_VERSION = 21;
 export function plannerProfile(level) {
   const n = Math.max(1, Math.min(15, Math.round(level)));
   return { level: n, centerDepth: n >= 5 ? 4 : n >= 2 ? 3 : 2, arrowDepth: n >= 4 ? 3 : 2,
@@ -137,13 +137,18 @@ export function scorePlan(plan) {
   return { start, difficulty, continuation, total, rank };
 }
 
-export function analyzeContinuation(scramble, path, color, target, mode, level, offset = 0) {
+export function analyzeContinuation(scramble, path, color, target, mode, level, offset = 0, startTarget) {
   const trace = plannerTrace(scramble, path, color), final = trace.at(-1), events = new Map(),
     add = (step, label) => { if (step > 0) events.set(step, [...(events.get(step) ?? []), label]); };
-  const selected = new Set(); let breaks = 0;
+  const selected = new Set(), triples = new Set(); let breaks = 0;
+  if (startTarget) for (const formation of trace[0].formations) {
+    if (formation.kind === 'triple' && formation.pattern.every(([slot, paint]) =>
+      startTarget.first.some(([s, c]) => s === slot && c === paint))) triples.add(formation.identity);
+  }
   for (const formation of final.formations.filter((f) => ['large', 'small', 'triple'].includes(f.kind) &&
     f.pattern.every(([slot, color]) => target.first.some(([s, c]) => s === slot && c === color)))) {
     const group = formation.kind === 'triple' ? formation.identity : formation.kind;
+    if (formation.kind === 'triple') triples.add(formation.identity);
     if (selected.has(group)) continue;
     const present = trace.map((state) => state.formations.some((f) => f.identity === formation.identity));
     let formed = path.length; while (formed > 0 && present[formed - 1]) formed--;
@@ -159,5 +164,6 @@ export function analyzeContinuation(scramble, path, color, target, mode, level, 
   const boundaries = [0, ...events.keys()].sort((a, b) => a - b),
     maxSegment = Math.max(0, ...boundaries.slice(1).map((n, i) => n - boundaries[i])),
     steps = boundaries.slice(1).map((to, i) => ({ from: offset + boundaries[i], to: offset + to, description: events.get(to).join(' ') }));
-  return { steps, breaks, maxSegment, allowed: level >= 12 || maxSegment <= plannerProfile(level).maxSegment };
+  return { steps, breaks, maxSegment,
+    allowed: preservesTriples(trace, triples, level) && (level >= 12 || maxSegment <= plannerProfile(level).maxSegment) };
 }

@@ -6,7 +6,7 @@ import { useAccount } from './account.js';
 import { useSession } from './use-session.js';
 import { readSession } from './session.js';
 import { FACES, names, parseScramble } from './model/fto.js';
-import { formatAlgorithm } from './view-notation.js';
+import { formatAlgorithm, moveNamesForFrame } from './view-notation.js';
 import { DEFAULT_CIF_FRAME } from './vendor/orientation.js';
 import { PLANNER_VERSION } from './model/planner-analysis.js';
 import ScrambleInput from './ScrambleInput.jsx';
@@ -22,6 +22,39 @@ function openingLabel(plan) {
   const opening = plan.startMode === 'fc' ? 'FC' : category.key === 'ab' ? 'AB' : 'PAB';
   const placement = opening === 'PAB' ? category.name.split(' · ').slice(1).join(', ') : '';
   return `${opening} → ${checkpointNames[plan.finalMode]}${placement ? ` · ${placement}` : ''}`;
+}
+
+function openingType(plan) {
+  const key = plan.analysis.category.key;
+  return key.startsWith('pab-') ? 'pab' : key;
+}
+
+function setupIndices(plan) {
+  const indices = new Set();
+  const influence = plan.influence;
+  const inserted = influence?.moves ?? (influence ? [influence.move] : []);
+  inserted.forEach((move, index) => {
+    const at = influence.gap + index;
+    if (plan.startMoves[at] === move) indices.add(at);
+  });
+  const construction = influence?.baselineConstruction ?? plan.construction;
+  const setup = construction?.insertion ?? construction?.preparation;
+  if (setup) {
+    const at = setup.gap + (influence && influence.gap <= setup.gap ? inserted.length : 0);
+    const original = construction.unsimplifiedMoves;
+    const unchangedPrefix = !original || original.slice(0, setup.gap + 1)
+      .every((move, index) => plan.startMoves[index] === move);
+    if (unchangedPrefix && plan.startMoves[at] === setup.move) indices.add(at);
+  }
+  return indices;
+}
+
+function PlanMoves({ moves, frame, setup, offset = 0 }) {
+  const names = moveNamesForFrame(frame);
+  return moves.map((move, index) => <React.Fragment key={index}>
+    {index > 0 && ' '}
+    {setup.has(offset + index) ? <span className="planner-setup-move" aria-label={`${names[move]}, setup move`}>{names[move]}</span> : names[move]}
+  </React.Fragment>);
 }
 export default function FBPlanner({ stickerBrightness }) {
   const [saved] = useState(() => readSession('fto-fb-planner')),
@@ -40,6 +73,7 @@ export default function FBPlanner({ stickerBrightness }) {
     solutionKey = JSON.stringify([viewing?.moves, viewing?.color, viewing?.target]), solution = useMemo(() => viewing ? {
     moves: viewing.moves, color: viewing.color, target: viewing.target,
   } : undefined, [solutionKey]), busy = status === 'searching';
+  const selectedSetup = selectedPlan ? setupIndices(selectedPlan) : null;
   function receivePlans(next) {
     setPlans(next);
     setSelected((old) => next.some((plan) => plan.id === old) ? old : null);
@@ -101,27 +135,42 @@ export default function FBPlanner({ stickerBrightness }) {
         <HoldInput ref={holdInput} frame={frame} onCommit={(hold) => setViewRequest({ frame: hold })} />
       </div>{plans.length > 0 && <button type="button" className="quiet" onClick={copy}>{copied ? 'Copied' : 'Copy all'}</button>}</div>
       {(active.setup || plans.length > 0) && <div className="active-scramble"><span>Scramble</span><code>{formatAlgorithm(active.scramble) || 'Solved state'}</code></div>}
-      {plans.map((plan) => <article key={plan.id} className={`planner-plan ${selected === plan.id ? 'selected' : ''}`}>
+      {plans.map((plan) => {
+        const setup = setupIndices(plan);
+        return <article key={plan.id} className={`planner-plan ${selected === plan.id ? 'selected' : ''}`} data-opening={openingType(plan)}>
         <button className="planner-plan-select" type="button" onClick={() => { setBranch(null); setSelected(plan.id); }} aria-pressed={selected === plan.id}>
           <span className="planner-plan-meta"><strong>{openingLabel(plan)}</strong><span>{names[plan.color]}</span><span>{plan.startMoves.length} start{plan.continuation?.length ? ` + ${plan.continuation.length} next` : ''}</span></span>
-          <code>{formatAlgorithm(plan.startMoves, frame) || 'Already formed'}{plan.continuation?.length ? `${plan.autoContinuation ? ' → ' : ' / '}${formatAlgorithm(plan.continuation, frame)}` : ''}</code>
+          <code>{plan.startMoves.length ? <PlanMoves moves={plan.startMoves} frame={frame} setup={setup} /> : 'Already formed'}
+            {plan.continuation?.length > 0 && <span className={plan.autoContinuation ? 'planner-muted-continuation' : undefined}>
+              {plan.autoContinuation ? ' → ' : ' / '}{formatAlgorithm(plan.continuation, frame)}
+            </span>}
+          </code>
         </button>
-        <p>{plan.analysis.summary}</p>
-        {plan.construction?.simplifications?.map((change, i) => <p key={i}><code>{formatAlgorithm(change.before, frame)} = {formatAlgorithm(change.after, frame) || 'cancel'}</code></p>)}
         {(plan.continuationStatus === 'budget-limited' || plan.continuationStatus === 'not-searched' && plan.horizon !== 'start') && <span className="planner-unverified">Continuation unverified</span>}
         {plan.continuationStatus === 'level-limited' && <span className="planner-unverified">Continuation exceeds this level</span>}
-        <ol className="planner-steps">{plan.steps.map((step, i) => <li key={i}><code>{formatAlgorithm(plan.moves.slice(step.from, step.to), frame)}</code><span>{step.description}</span></li>)}</ol>
-        <details><summary>Score {plan.score.total}</summary><dl className="planner-costs"><dt>Moves × type</dt><dd>{plan.score.start.toFixed(2)}</dd><dt>Findability</dt><dd>{plan.score.difficulty.toFixed(2)}</dd>{plan.evaluateContinuation !== false && <><dt>{plan.continuationEstimate != null ? 'Continuation lower bound' : 'Continuation'}</dt><dd>{plan.score.continuation.toFixed(2)}</dd></>}</dl></details>
-        <button type="button" className="quiet" onClick={() => { setBranch(null); setSelected(plan.id); setFeedback(true); }}>Report this plan</button>
+        <details className="planner-explanation"><summary>Explanation</summary>
+          <p>{plan.analysis.summary}</p>
+          {plan.construction?.simplifications?.map((change, i) => <p key={i}><code>{formatAlgorithm(change.before, frame)} = {formatAlgorithm(change.after, frame) || 'cancel'}</code></p>)}
+          {plan.steps.length > 0 && <ol className="planner-steps">{plan.steps.map((step, i) => <li key={i}>
+            <code><PlanMoves moves={plan.moves.slice(step.from, step.to)} frame={frame} setup={setup} offset={step.from} /></code>
+            <span>{step.description}</span>
+          </li>)}</ol>}
+          <details><summary>Score {plan.score.total}</summary><dl className="planner-costs"><dt>Moves × type</dt><dd>{plan.score.start.toFixed(2)}</dd><dt>Findability</dt><dd>{plan.score.difficulty.toFixed(2)}</dd>{plan.evaluateContinuation !== false && <><dt>{plan.continuationEstimate != null ? 'Continuation lower bound' : 'Continuation'}</dt><dd>{plan.score.continuation.toFixed(2)}</dd></>}</dl></details>
+          <button type="button" className="quiet" onClick={() => { setBranch(null); setSelected(plan.id); setFeedback(true); }}>Report this plan</button>
+        </details>
         {selected === plan.id && (plan.autoContinuation ? plan.finalMode : plan.startMode) !== 'fb' && <PlannerContinuations
           key={`${plan.id}:${plan.startMoves.join('.')}`}
           node={plan.autoContinuation ? { color: plan.color, moves: plan.moves, finalMode: plan.finalMode, target: plan.target } :
             { color: plan.color, moves: plan.startMoves, finalMode: plan.startMode, target: plan.startTarget ?? plan.target }}
-          scramble={active.scramble} frame={frame} onSelect={setBranch}
+          scramble={active.scramble} frame={frame} level={active.level} onSelect={setBranch}
           previewSecond={!plan.autoContinuation && active.level === 1 && plan.startMoves.length <= 2 && plan.analysis.category.key === 'ab'} />}
-      </article>)}
+      </article>;
+      })}
     </div><Viewer sessionKey="fto-planner-viewer" scramble={active.scramble} colors={active.colors} mode={viewing?.finalMode ?? 'fb'} setup={active.setup ?? Boolean(active.scramble.length || plans.length)}
       solution={solution} selectionKey={selected} startAt={viewing === branch && branch ? branch.moves.length - branch.segment.length : 0} stickerBrightness={stickerBrightness} onFrameChange={setFrame}
+      movePresentation={selectedPlan && ((index) => selectedSetup.has(index) ? 'planner-setup-move' :
+        selectedPlan.autoContinuation && index >= selectedPlan.startMoves.length && index < selectedPlan.moves.length
+          ? 'planner-muted-continuation' : undefined)}
       viewRequest={viewRequest} onViewInteraction={(hold) => holdInput.current?.follow(hold)} />
     </section>
     {feedback && <PlannerFeedback active={active} plan={selectedPlan} onClose={() => setFeedback(false)} />}

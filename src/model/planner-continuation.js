@@ -1,6 +1,6 @@
 import { colorsAt, goalsFor, solutionMask, stickerPositions } from './fto.js';
 import { goalCategory } from './goal-filters.js';
-import { formationName, matchesPattern, plannerTrace } from './planner-formations.js';
+import { formationName, matchesPattern, plannerTrace, preservesTriples } from './planner-formations.js';
 import { solve } from './search.js';
 
 const contains = (positions, pattern, required) => {
@@ -39,7 +39,28 @@ async function findSteps(getTables, color, scramble, mode, accept, { limit = 5, 
   return [...found.values()];
 }
 
-export async function planContinuation({ scramble, node, getTables, extended = false, maxStepDepth, stepLimit }) {
+function goalTriples(state, goal) {
+  return state.formations.filter((f) => f.kind === 'triple' && f.pattern.every(([slot, value]) =>
+    goal.first.some(([s, c]) => s === slot && c === value)));
+}
+
+function tripleSearch(base, color, carried, level) {
+  let pathKey, trace;
+  return (goal, path) => {
+    const key = path.join('.');
+    if (key !== pathKey) { pathKey = key; trace = plannerTrace(base, path, color); }
+    const finalTriples = goalTriples(trace.at(-1), goal);
+    if (!preservesTriples(trace, new Set([...carried, ...finalTriples.map((f) => f.identity)]), level)) return false;
+    if (level >= 10 || !path.length) return true;
+    const active = finalTriples.filter((f) => !carried.includes(f.identity));
+    // A relocation can work on the carried triple itself. Other triple steps
+    // must advance their own insertion, rather than set up a later triple.
+    const pieces = (active.length ? active : finalTriples).flatMap((f) => f.identity.split(':')[1].split(',').map(Number));
+    return path.every((_, i) => pieces.some((id) => trace[i].positions[id] !== trace[i + 1].positions[id]));
+  };
+}
+
+export async function planContinuation({ scramble, node, getTables, level = 1, extended = false, maxStepDepth, stepLimit }) {
   const { color, moves: prefix, target, finalMode } = node;
   if (finalMode === 'fb') return [];
   const current = [...scramble, ...prefix], positions = stickerPositions(current), paint = colorsAt(positions);
@@ -48,6 +69,7 @@ export async function planContinuation({ scramble, node, getTables, extended = f
   const center = solutionMask(positions, { first: target.firstCenter.filter(([slot]) =>
     target.first.some(([requiredSlot]) => requiredSlot === slot)) });
   const isArrow = finalMode === 'pseudo-arrow' || finalMode === 'arrow';
+  const carried = goalTriples(plannerTrace(current, [], color)[0], target).map((f) => f.identity);
   const centerFace = (goal) => Math.floor(goal.firstCenter.find(([, paint]) => paint === color)[0] / 9);
   const preservesCenter = (end, goal) => (isArrow || centerFace(goal) === centerFace(target)) &&
     contains(end, goal.firstCenter, center);
@@ -57,9 +79,12 @@ export async function planContinuation({ scramble, node, getTables, extended = f
   if (complete) return [{ segment: [], moves: prefix, color, finalMode: 'fb', label: 'First block complete', target: complete }];
 
   const options = { extended, ...(stepLimit == null ? {} : { limit: stepLimit }) };
-  const finish = (base, required) => findSteps(getTables, color, base, 'fb',
-    (end, goal) => preservesCenter(end, goal) && contains(end, goal.first, required),
-    { ...options, limit: 1, depth: extended ? 12 : 9 });
+  const finish = (base, required, retained) => {
+    const readable = tripleSearch(base, color, retained, level);
+    return findSteps(getTables, color, base, 'fb',
+      (end, goal, path) => preservesCenter(end, goal) && contains(end, goal.first, required) && readable(goal, path),
+      { ...options, limit: 1, depth: extended ? 12 : 9 });
+  };
 
   let mode, steps;
   if (isArrow) {
@@ -74,17 +99,20 @@ export async function planContinuation({ scramble, node, getTables, extended = f
   } else if (finalMode === 'fc' || finalMode === 'pseudo-fc+1') {
     mode = 'fc+1';
     const pseudo = finalMode === 'pseudo-fc+1' ? goalCategory(target, color, finalMode) : null;
+    const readable = tripleSearch(current, color, carried, level);
     if (!pseudo) {
-      steps = await findSteps(getTables, color, current, mode, preservesCenter,
+      steps = await findSteps(getTables, color, current, mode,
+        (end, goal, path) => preservesCenter(end, goal) && readable(goal, path),
         { ...options, depth: maxStepDepth ?? 8 });
     } else {
       steps = [];
       const slots = new Set(goalsFor(color, mode).map((goal) => goalCategory(goal, color, mode).slot));
       for (const slot of slots) {
-        const inSlot = (end, goal) => preservesCenter(end, goal) && goalCategory(goal, color, mode).slot === slot;
+        const inSlot = (end, goal, path) => preservesCenter(end, goal) &&
+          goalCategory(goal, color, mode).slot === slot && readable(goal, path);
         const choices = await findSteps(getTables, color, current, mode, inSlot, { ...options, limit: 3 });
         steps.push(...choices);
-        if (choices.length && choices[0].moves.length > 0) {
+        if (level >= 10 && choices.length && choices[0].moves.length > 0) {
           const extraDepth = choices[0].moves.length + 1;
           steps.push(...await findSteps(getTables, color, current, mode, inSlot,
             { ...options, limit: 2, minDepth: extraDepth, depth: extraDepth }));
@@ -93,8 +121,9 @@ export async function planContinuation({ scramble, node, getTables, extended = f
     }
   } else {
     mode = 'fb';
-    steps = await findSteps(getTables, color, current, mode, (end, goal) =>
-      preservesCenter(end, goal) && contains(end, goal.first, fixed), { ...options, depth: extended ? 12 : 9 });
+    const readable = tripleSearch(current, color, carried, level);
+    steps = await findSteps(getTables, color, current, mode, (end, goal, path) =>
+      preservesCenter(end, goal) && contains(end, goal.first, fixed) && readable(goal, path), { ...options, depth: extended ? 12 : 9 });
   }
 
   const branches = [];
@@ -121,9 +150,11 @@ export async function planContinuation({ scramble, node, getTables, extended = f
     if (finalMode === 'pseudo-fc+1' && nextMode === 'fc+1') {
       const required = new Set([...solutionMask(end, nextTarget),
         ...solutionMask(positions, { first: target.triplet })]);
-      const [result] = await finish(after, required);
+      const retained = goalTriples(plannerTrace(after, [], color)[0], nextTarget).map((f) => f.identity);
+      const [result] = await finish(after, required, [...new Set([...carried, ...retained])]);
       if (result) {
         const segment = [...step.moves, ...result.moves];
+        if (!preservesTriples(plannerTrace(current, segment, color), carried, level)) continue;
         const breakdown = [
           { moves: step.moves, label },
           { moves: result.moves, label: 'Finish the remaining triple' },
@@ -152,17 +183,6 @@ export async function planContinuation({ scramble, node, getTables, extended = f
     }
     branches.push({ segment: step.moves, moves: [...prefix, ...step.moves], color, finalMode: nextMode,
       target: nextTarget, label, breakdown });
-  }
-  if (finalMode === 'pseudo-fc+1') {
-    // Also search the complete finish directly so a coupled insertion can
-    // compete with routes split at the first correctly placed triple.
-    const required = solutionMask(positions, { first: target.triplet });
-    const best = Math.min(...branches.map((branch) => branch.segment.length));
-    const [direct] = await findSteps(getTables, color, current, 'fb',
-      (end, goal) => preservesCenter(end, goal) && contains(end, goal.first, required),
-      { ...options, limit: 1, depth: Math.min(best - 1, extended ? 12 : 9) });
-    if (direct) branches.push({ segment: direct.moves, moves: [...prefix, ...direct.moves], color,
-      finalMode: 'fb', target: direct.target, label: 'Complete both triples' });
   }
   const unique = new Map();
   for (const branch of branches) {
