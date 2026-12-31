@@ -1,5 +1,8 @@
 import { moves, permutations, candidateMask, stickerPositions, solved, goalsFor, solutionMask, physicalGroups, names } from './fto.js';
 import { plannerBank, formationName, diamondConnectionColor } from './planner-formations.js';
+import { diagonalLargeOptions } from './planner-diagonal.js';
+import { directCenterOptions, smallTrapOptions } from './planner-small-trap.js';
+import { recommendHold } from './planner-hold.js';
 
 // Familiar face adjustments and open / insert / restore conjugates. Search
 // chooses one visible subgoal at a time, never a complete-FB continuation.
@@ -62,7 +65,7 @@ function besideSmallTrap(paint, bank, kind, anchor) {
     .filter((f) => kind !== 'diamond' || f.connectsTo !== side);
 }
 const holdsSmall = (kind) => kind.startsWith('saved-small-');
-const holdsLarge = (kind) => ['other-diamond', 'other-small', 'center'].includes(kind);
+const holdsLarge = (kind) => ['other-diamond', 'other-small', 'pattern-small', 'direct-center', 'center'].includes(kind);
 const repeatedFace = (path) => path.some((move, i) => i && (move >> 1) === (path[i - 1] >> 1));
 const diamondShapes = new WeakMap(), shapeKey = (pattern) => pattern.map(([slot, color]) => slot * 8 + color).sort((a, b) => a - b).join('.');
 function preservesLarge(paint, path, bank, anchor) {
@@ -111,21 +114,23 @@ function sameDiamondRole(paint, bank, anchor, connection) {
 }
 export function primitiveGoal(paint, bank, kind, anchor, policy) {
   if (kind === 'diamond') return bank.formations.find((f) => f.kind === 'diamond' && matchesPrimitivePattern(paint, f.pattern));
+  if (kind === 'diagonal-large') return matchesPrimitivePattern(paint, anchor);
   if (kind === 'large') { const diamonds = sameDiamondRole(paint, bank, anchor, policy?.edgeColor);
     return bank.formations.find((f) => f.kind === 'large' && diamonds.some((d) => contains(f.pattern, d.pattern)) &&
       (!policy || f.pattern.some(([, c]) => c === policy.edgeColor) &&
         f.pattern.some(([slot]) => triangleSlots.has(slot) && Math.floor(slot / 9) === policy.edgeFace)) && matchesPrimitivePattern(paint, f.pattern)); }
   if (kind === 'other-diamond') return besideLargeTrap(paint, bank, 'diamond', anchor)[0];
-  if (kind === 'other-small') return besideLargeTrap(paint, bank, 'small', anchor)[0];
+  if (kind === 'other-small' || kind === 'pattern-small') return besideLargeTrap(paint, bank, 'small', anchor)[0];
   if (kind === 'saved-small-diamond') return besideSmallTrap(paint, bank, 'diamond', anchor)[0];
   if (kind === 'saved-small-large') return besideSmallTrap(paint, bank, 'large', anchor)[0];
   return goalsFor(bank.color, 'fc').find((goal) => matchesPrimitivePattern(paint, goal.first));
 }
 export function primitiveKeep(paint, bank, kind, anchor, policy) {
   if (!anchor) return true;
+  if (kind === 'diagonal-large') return true;
   if (kind === 'large') return !!sameDiamondRole(paint, bank, anchor, policy?.edgeColor).length &&
     (!policy?.keepEdgeFace || edgeFace(paint, policy.edgeColor) === policy.edgeFace);
-  if (kind === 'other-diamond') return !!largeTrapRoles(paint, bank, anchor).length;
+  if (kind === 'other-diamond' || kind === 'pattern-small' || kind === 'direct-center') return !!largeTrapRoles(paint, bank, anchor).length;
   if (kind === 'other-small') return !!besideLargeTrap(paint, bank, 'diamond', anchor).length;
   if (kind === 'center') return !!besideLargeTrap(paint, bank, 'small', anchor).length;
   if (kind === 'saved-small-diamond') return !!smallTrapRoles(paint, bank, anchor).length;
@@ -213,7 +218,67 @@ function finishCenter(foundation, bank) {
       staging = kind === 'other-small' ? `Stage the remaining triangle for the ${name}.` : kind === 'center' ? 'Align the small trap with the large trap.' : undefined;
     appendStage(plan, found, kind, anchor, label, staging); if (kind !== 'center') otherCost += found.cost;
   }
-  plan.otherCost = otherCost; return plan;
+  plan.otherCost = otherCost;
+  return preferSmallPattern(foundation, bank, plan);
+}
+
+function preferSmallPattern(foundation, bank, ordinary) {
+  const budget = ordinary.moves.length - foundation.moves.length + 1;
+  const anchor = foundation.largePattern;
+  const executionCost = (plan, goal) => plan.moves.length + recommendHold({
+    moves: plan.moves, target: goal, color: bank.color, steps: plan.steps, trapReady: foundation.largeEnd,
+  }).cost;
+  const ordinaryGoal = primitiveGoal(ordinary.paint, bank, 'center', anchor);
+  let best = ordinary, bestCost = executionCost(ordinary, ordinaryGoal);
+  const visible = foundation.paint.map((value) => value ? value - 1 : 255);
+  for (const direct of directCenterOptions(visible, bank.color, budget)) {
+    if (repeatedFace([...foundation.moves.slice(-1), ...direct.moves]) ||
+        !preservesLarge(foundation.paint, direct.moves, bank, anchor)) continue;
+    let paint = foundation.paint;
+    const actions = direct.moves.map((move) => {
+      const next = applyCenterPrimitive(paint, [move]);
+      paint = next.paint;
+      return { template: move, moves: next.moves };
+    });
+    if (actions.some((action) => !action.moves.length)) continue;
+    const alternative = clone(foundation);
+    appendStage(alternative, { paint, goal: direct.goal, actions, cost: direct.moves.length },
+      'direct-center', anchor, 'Finish the first center with the direct insertion.');
+    alternative.steps = [...foundation.steps, { from: foundation.moves.length, to: alternative.moves.length,
+      description: 'Finish the first center with the direct insertion.' }];
+    alternative.otherCost = direct.moves.length;
+    const cost = executionCost(alternative, direct.goal);
+    if (cost < bestCost) { best = alternative; bestCost = cost; }
+  }
+  for (const recipe of smallTrapOptions(visible, bank.color, budget)) {
+    if (repeatedFace([...foundation.moves.slice(-1), ...recipe.moves]) ||
+        !preservesLarge(foundation.paint, recipe.moves, bank, anchor)) continue;
+    let paint = foundation.paint;
+    const actions = recipe.moves.map((move) => {
+      const turn = applyCenterPrimitive(paint, [move]);
+      paint = turn.paint;
+      return { template: move, moves: turn.moves };
+    });
+    if (actions.some((action) => !action.moves.length) ||
+        !besideLargeTrap(paint, bank, 'small', anchor).some((f) => contains(f.pattern, recipe.goal.pattern))) continue;
+    const join = findPrimitiveStage(paint, bank, 'center', anchor, { cache: foundation.cache,
+      previousMove: recipe.moves.at(-1), level: foundation.level, maxCost: budget - recipe.moves.length });
+    if (!join) continue;
+    const alternative = clone(foundation);
+    appendStage(alternative, { paint, goal: recipe.goal, actions, cost: recipe.moves.length },
+      'pattern-small', anchor, `Make the small trap with ${recipe.label}.`, `Set up ${recipe.label}.`);
+    const start = foundation.moves.length;
+    alternative.steps = [...foundation.steps, ...(recipe.setupCount ? [
+      { from: start, to: start + recipe.setupCount, description: `Set up ${recipe.label}.` },
+    ] : []), { from: start + recipe.setupCount, to: alternative.moves.length,
+      description: `Make the small trap with ${recipe.label}.` }];
+    appendStage(alternative, join, 'center', anchor, 'Join the two traps into the first center.', 'Align the small trap with the large trap.');
+    alternative.smallPattern = recipe.label;
+    alternative.otherCost = recipe.moves.length;
+    const cost = executionCost(alternative, join.goal) - 1.1;
+    if (cost < bestCost) { best = alternative; bestCost = cost; }
+  }
+  return best;
 }
 
 function finishFromSmall(base, bank, small) {
@@ -244,6 +309,24 @@ export function primitiveFirstCenters(scramble, color, { level = 1, savedSmallOn
   let initialLarge = bank.formations.find((f) => f.kind === 'large' && matchesPrimitivePattern(paint, f.pattern));
   if (!initialLarge && !savedSmallOnly) {
     const diamonds = primitiveDiamondChoices(paint, bank), foundations = [];
+    for (const diag of diagonalLargeOptions(paint.map((value) => value ? value - 1 : 255), bank)) {
+      const templates = diag.setup == null ? [diag.trigger] : [[diag.setup], diag.trigger];
+      let current = paint;
+      const actions = templates.map((sequence) => {
+        const template = CENTER_PRIMITIVES.findIndex((moves) => moves.join() === sequence.join());
+        const next = applyCenterPrimitive(current, sequence);
+        current = next.paint;
+        return { template, moves: next.moves };
+      });
+      if (actions.some((action, i) => action.template < 0 || action.moves.length !== templates[i].length)) continue;
+      const candidate = clone(base);
+      appendStage(candidate, { paint: current, goal: diag.goal, cost: diag.moves.length, actions },
+        'diagonal-large', diag.goal.pattern, `Use the ${diag.kind} trigger to make the ${formationName(diag.goal)}.`,
+        `Adjust the face to set up ${diag.kind}.`);
+      candidate.largePattern = diag.goal.pattern;
+      candidate.largeEnd = candidate.moves.length;
+      foundations.push(candidate);
+    }
     for (const diamond of diamonds) {
       if (!diamond) continue; const candidate = clone(base);
       appendStage(candidate, diamond, 'diamond', null, `Make the ${formationName(diamond.goal)}.`);
@@ -308,7 +391,7 @@ export function primitiveFirstCenters(scramble, color, { level = 1, savedSmallOn
   const raw = { color, mode: 'fc', source: 'primitive-center', moves: result.moves.slice(0, count), target,
     construction: { kind: 'primitive-center', actions, stages: result.stages.filter((s) => s.from < count || s.from === 0 && s.to === 0),
       largePattern: result.largePattern, largeEnd: result.largeEnd, preparation: result.preparation,
-      savedSmallPattern: result.savedSmallPattern,
+      savedSmallPattern: result.savedSmallPattern, smallPattern: result.smallPattern,
       steps: result.steps.filter((s) => s.from < count).map((s) => ({ ...s, to: Math.min(s.to, count) })) } };
   return level >= 4 ? simplifyPrimitivePlan(raw) : raw;
   });
@@ -358,6 +441,19 @@ export function analyzePrimitiveCenter(scramble, path, color, target, proof, lev
   for (const action of proof.actions) {
     const template = CENTER_PRIMITIVES[action.template]; if (!template || action.from !== at) { valid = false; break; }
     const applied = applyCenterPrimitive(paint, template), actual = path.slice(action.from, action.to), stage = proof.stages[action.stage];
+    if (stage?.kind === 'diagonal-large' && action.from === stage.from) {
+      const segment = path.slice(stage.from, stage.to);
+      if (!diagonalLargeOptions(paint.map((value) => value ? value - 1 : 255), bank).some((diag) =>
+        diag.moves.length === stage.to - stage.from && diag.moves.slice(0, segment.length).join() === segment.join() &&
+        diag.goal.pattern.length === stage.anchor.length && contains(diag.goal.pattern, stage.anchor))) { valid = false; break; }
+    }
+    if (['pattern-small', 'direct-center'].includes(stage?.kind) && action.from === stage.from) {
+      const segment = path.slice(stage.from, stage.to);
+      const options = stage.kind === 'direct-center' ? directCenterOptions : smallTrapOptions;
+      if (!options(paint.map((value) => value ? value - 1 : 255), color, stage.to - stage.from)
+        .some((recipe) => recipe.moves.length === stage.to - stage.from &&
+          recipe.moves.slice(0, segment.length).join() === segment.join())) { valid = false; break; }
+    }
     if (!stage || !primitiveKeep(paint, bank, stage.kind, stage.anchor, stage.policy) ||
       stage.kind === 'large' && (!stage.policy || action.from === stage.from && edgeFace(paint, stage.policy.edgeColor) !== stage.policy.edgeFace) ||
       action.to - action.from !== action.moves.length || actual.join() !== action.moves.join() ||

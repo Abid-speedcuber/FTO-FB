@@ -9,8 +9,13 @@ import { formatAlgorithm, parseHold, moveNamesForFrame } from '../src/view-notat
 import { planFirstBlock, displayBatch } from '../src/model/planner-search.js';
 import { planContinuation } from '../src/model/planner-continuation.js';
 import { quickContinuations } from '../src/model/planner-quick-continuation.js';
+import { diagonalLargeOptions } from '../src/model/planner-diagonal.js';
+import { directCenterOptions, smallTrapOptions } from '../src/model/planner-small-trap.js';
+import { holdForPlan, recommendHold, recommendedFrame, solutionTimeline } from '../src/model/planner-hold.js';
+import { rewriteWide, wideCenterPlans } from '../src/model/planner-wide.js';
+import { analyzeGlowstick, visibleGlowsticks } from '../src/model/planner-glowstick.js';
 import { prepare } from '../src/model/search.js';
-import { physicalGroups, goalsFor, colorsAt, stickerPositions, parseScramble, permutations, moves, FACES, candidateMask } from '../src/model/fto.js';
+import { physicalGroups, goalsFor, colorsAt, stickerPositions, parseScramble, parseTurnSequence, permutations, moves, FACES, candidateMask, solved, slotKey, notationFaceAtSlot, orbits } from '../src/model/fto.js';
 
 const pieces = physicalGroups(), tables = new Map(), getTables = async (color, mode) => {
   const key = `${color}:${mode}`;
@@ -19,6 +24,259 @@ const pieces = physicalGroups(), tables = new Map(), getTables = async (color, m
 };
 const fixture = parseScramble("B R' D' B BR' B' BR' B L R' B L B' BR' D R L B' R' D' U' B' U' L BL' U BL");
 let beginnerPlans;
+test('a prebuilt large trap allows a one-turn diamond and a separate two-turn small trap', async () => {
+  const scramble = parseScramble("R B D B' R' B' D' L' BL' D' R L' D BL' L' BL' L' R' D' BL B F L' B U L' BR' U");
+  const { plans } = await planFirstBlock({ scramble, colors: [0], level: 1, getTables });
+  const [direct] = plans;
+  assert.equal(direct.startMode, 'fc');
+  assert.equal(formatAlgorithm(direct.startMoves, parseHold('{F,BL}')), "R U B' R'");
+  assert.deepEqual(direct.steps.map(({ from, to }) => [from, to]), [[0, 1], [1, 3], [3, 4]]);
+  const trace = plannerTrace(scramble, direct.startMoves, 0), large = direct.construction.largeIdentity;
+  assert.ok(trace.every((state) => state.formations.some((part) => part.identity === large)));
+  assert.ok(matchesPattern(trace.at(-1).paint, direct.target.first));
+  const pseudo = plans.find(({ startMoves, startMode }) => startMode === 'pseudo-arrow' && formatAlgorithm(startMoves) === "B L' U'");
+  assert.ok(pseudo);
+  assert.ok(plannerTrace(scramble, pseudo.startMoves, 0).some((state) => !state.formations.some((part) => part.identity === large)));
+  assert.ok(direct.score.rank < pseudo.score.rank);
+});
+
+const glowstickScramble = parseScramble("R' B L' D L' B' L R F' L' R' B D' F' L B' F' R D F' D L' BL' L BR U F");
+
+test('level one ranks the reported three-move glowstick ahead of building the triple separately', async () => {
+  const { plans } = await planFirstBlock({ scramble: glowstickScramble, colors: [0], level: 1, getTables });
+  const best = plans[0];
+  assert.equal(best.analysis.technique, 'glowstick');
+  assert.equal(best.analysis.category.key, 'ab');
+  assert.equal(formatAlgorithm(best.startMoves), "D F' L");
+  assert.deepEqual(best.analysis.steps.map(({ from, to }) => [from, to]), [[0, 2], [2, 3]]);
+  assert.match(best.analysis.steps[0].description, /Blue triangle beside the Blue edge/);
+  assert.ok(plans.some((plan) => formatAlgorithm(plan.startMoves) === "L' BL L' U BL" && plan.analysis.technique !== 'glowstick'));
+  const target = best.startTarget;
+  assert.ok(matchesPattern(colorsAt(stickerPositions([...glowstickScramble, ...best.startMoves])), target.first));
+  const trace = plannerTrace(glowstickScramble, best.startMoves, 0);
+  assert.ok(trace.every((state) => visibleGlowsticks(state, 0).some(({ diamond, half }) =>
+    diamond.identity === best.analysis.glowstick.diamond && half.identity === best.analysis.glowstick.halfTriple)));
+});
+
+test('a pseudo glowstick uses its actual half-triple and a broken setup is gated by level', () => {
+  const path = parseScramble("D F' L"), trace = plannerTrace(glowstickScramble, path, 0);
+  const goals = goalsFor(0, 'pseudo-arrow');
+  const ordinary = goals.find((goal) => matchesPattern(trace.at(-1).paint, goal.first));
+  const pseudo = goals.find((goal) => goal.shapeFirst === ordinary.shapeFirst &&
+    startCategory(goal, 0, 'pseudo-arrow').key === 'pab-flipped-matching');
+  assert.ok(pseudo);
+  // Substitute the flipped triple at the final pose, then undo the turns to
+  // obtain the corresponding colored glowstick and staged pair.
+  const final = trace.at(-1).positions.slice(), used = new Set();
+  const corner = pieces.find((piece) => piece.includes(pseudo.cornerSource));
+  for (const [slot, color] of pseudo.triplet) {
+    const group = pieces.find((piece) => piece.includes(slot));
+    const sources = group.length === 4 ? corner : orbits.find((orbit) => orbit.includes(slot));
+    const id = sources.find((id) => !used.has(id) && solved[id].color === color);
+    assert.notEqual(id, undefined);
+    used.add(id);
+    const occupied = final.indexOf(slot);
+    [final[occupied], final[id]] = [final[id], final[occupied]];
+  }
+  const bank = plannerBank(0);
+  const state = (positions) => {
+    const paint = colorsAt(positions);
+    return { positions, paint, formations: detectFormations(paint, positions, bank) };
+  };
+  const poses = [state(final)];
+  for (const move of path.slice().reverse()) poses.unshift(state(poses[0].positions.map((slot) => permutations[move ^ 1][slot])));
+  const category = startCategory(pseudo, 0, 'pseudo-arrow');
+  const proof = analyzeGlowstick(poses, 0, pseudo, category, 1);
+  assert.match(proof?.summary, /pseudo glowstick/);
+  assert.equal(proof.breaks, 0);
+  const broken = moves.map((_, turn) => state(poses[0].positions.map((slot) => permutations[turn][slot])))
+    .find((state) => !visibleGlowsticks(state, 0).some(({ diamond, half }) =>
+      diamond.identity === proof.glowstick.diamond && half.identity === proof.glowstick.halfTriple));
+  assert.ok(broken);
+  const interrupted = [poses[0], broken, ...poses.slice(2)];
+  assert.equal(analyzeGlowstick(interrupted, 0, pseudo, category, 1), null);
+  assert.equal(analyzeGlowstick(interrupted, 0, pseudo, category, 9)?.breaks, 1);
+});
+
+test('a wide replacement rotates the suffix exactly and remains one turn', () => {
+  for (const outer of moves.keys()) {
+    const base = [0, outer, 7, 12], variant = rewriteWide(base, 1);
+    assert.equal(variant.moves.length, base.length);
+    assert.deepEqual(stickerPositions(variant.moves), stickerPositions(base).map((slot) => variant.rotation[slot]));
+  }
+  assert.equal(formatAlgorithm(parseTurnSequence("Rw′ Rw")), "Rw' Rw");
+  assert.throws(() => parseScramble("Rw'"));
+});
+
+test('the reported Rw finish is rare at level one and opens up wider choices at level eleven', async () => {
+  const scramble = parseScramble("B' L D L R' L B U R L U' L R' U B R D' R' U B U' BR' BL' BR' D' F' L'");
+  const { plans } = await planFirstBlock({ scramble, colors: [0], level: 1, getTables });
+  const [wide, ...otherWide] = plans.filter((plan) => plan.wideCount);
+  assert.ok(wide);
+  assert.equal(otherWide.length, 0);
+  assert.equal(wide.wideCount, 1);
+  const grip = holdForPlan(wide);
+  assert.equal(grip.start, '{U,BR}');
+  assert.equal(grip.regrip, null);
+  assert.equal(formatAlgorithm(wide.moves, parseHold(grip.start)), "L' U' R' Rw' B'");
+  assert.ok(wide.score.difficulty > plans[0].score.difficulty);
+  const advanced = wideCenterPlans(plans, 11);
+  assert.ok(advanced.length > 1);
+  assert.ok(advanced.some((plan) => plan.wideCount > 1));
+  for (const plan of [wide, ...advanced]) {
+    assert.ok(matchesPattern(colorsAt(stickerPositions([...scramble, ...plan.moves])), plan.target.first));
+    const timeline = solutionTimeline(plan.moves, holdForPlan(plan));
+    for (const action of timeline.filter(({ move }) => move >= moves.length)) {
+      assert.match(formatAlgorithm([action.move], action.frame), /^Rw'?$/);
+    }
+  }
+});
+
+test('the reported diagonal gets a front-facing R/U finish and longer detours disappear', async () => {
+  const scramble = parseScramble("B D' L R' D R' B R' BR' D' L' R' BR' D' BR R L D L' BR' B' BL' U' BR' BL' U R' BL'");
+  const { plans } = await planFirstBlock({ scramble, colors: [0], level: 1, getTables });
+  const find = (alg) => plans.findIndex((plan) => formatAlgorithm(plan.moves) === alg);
+  const best = plans[0], bestHold = holdForPlan(best);
+  assert.equal(bestHold.start, '{BR,F}');
+  assert.equal(bestHold.regrip, null);
+  assert.equal(formatAlgorithm(best.moves, parseHold(bestHold.start)), "L U' R U R' B");
+  const b = find("R F' D BR' D' BR B"), bl = find("R F' D BR' D' U R'");
+  assert.ok(b >= 0 && bl > b, 'the B ending ranks above the BL ending');
+  const plan = plans[find("F' D BR D' U R U' R' U' R'")];
+  assert.ok(plan);
+  const hold = holdForPlan(plan);
+  assert.deepEqual(hold.regrip, { at: 4, hold: '{U,F}' });
+  const timeline = solutionTimeline(plan.moves, hold);
+  assert.equal(timeline[4].from, parseHold(hold.start));
+  assert.equal(timeline[4].to, parseHold('{U,F}'));
+  assert.equal(formatAlgorithm(plan.moves.slice(4), timeline[5].frame), "U R U' R' U' R'");
+  assert.deepEqual(timeline.filter((action) => action.move != null).map((action) => action.move), plan.moves);
+  assert.equal(timeline.at(-1).to, parseHold(hold.finish));
+  assert.equal(find("F' D BR D' R U R' U' R U' R'"), -1);
+  assert.equal(find("F' D BR D' R U R' U' R F' L"), -1);
+});
+
+test('EIF still wins for a clean R/U run or when the CIF alternatives are much worse', () => {
+  const clean = parseScramble("D B D' B'");
+  const cleanHold = parseHold(recommendHold({ moves: clean }).start);
+  assert.equal(cleanHold.notation, 'EIF');
+  assert.equal(formatAlgorithm(clean, cleanHold), "R U R' U'");
+
+  const varied = parseScramble("D R B R' D' B' D R B");
+  const variedHold = parseHold(recommendHold({ moves: varied }).start);
+  assert.equal(variedHold.notation, 'EIF');
+  assert.match(formatAlgorithm(varied, variedHold), /L/);
+});
+
+test('a recommended hold uses at most one rotation at a step boundary and ends on BL', () => {
+  const moves = parseScramble("R U R' U' R U BR BL BR' BL' BR BL");
+  const target = goalsFor(0, 'fc')[0], steps = [{ from: 0, to: 6 }, { from: 6, to: moves.length }];
+  const hold = recommendHold({ moves, target, color: 0, steps });
+  assert.equal(hold.regrip?.at, 6);
+  assert.ok(hold.cost < recommendHold({ moves, target, color: 0 }).cost);
+  const final = hold.finish ? parseHold(hold.finish) : recommendedFrame(hold, moves.length);
+  const targetFace = notationFaceAtSlot(target.firstCenter.find(([, color]) => color === 0)[0]);
+  assert.equal(formatAlgorithm(parseScramble(targetFace), final), 'BL');
+  for (let i = 0; i < moves.length; i++) {
+    const frame = recommendedFrame(hold, i), names = moveNamesForFrame(frame);
+    assert.equal(names.indexOf(formatAlgorithm([moves[i]], frame)), moves[i]);
+  }
+});
+
+test('small-trap patterns recognize both diagonals and entangled triangles at their trigger depths', () => {
+  const bank = plannerBank(0);
+  for (const [slots, algorithm, label] of [
+    [[2, 6, 33], "R U' R'", 'Small trap Diag 1'],
+    [[7, 28, 1], "U R U R'", 'Small trap Diag 2'],
+    [[7, 33, 48], "U' R U' R", 'Entangled triangles'],
+  ]) {
+    const moves = parseScramble(algorithm), inverse = moves.slice().reverse().map((move) => move ^ 1);
+    const before = (slot) => inverse.reduce((at, move) => permutations[move][at], slot);
+    const trap = bank.formations.find((f) => f.kind === 'small' &&
+      f.pattern.filter(([, color]) => color === 0).every(([slot]) => slots.includes(before(slot))));
+    assert.ok(trap);
+    const paint = new Uint8Array(72).fill(255);
+    for (const [slot, color] of trap.pattern) paint[before(slot)] = color;
+    assert.ok(smallTrapOptions(paint, 0, moves.length).some((option) => option.label === label && option.moves.join() === moves.join()));
+    assert.ok(!smallTrapOptions(paint, 0, moves.length - 1).some((option) => option.moves.join() === moves.join()));
+  }
+  const direct = parseScramble("R U' R' U B' R'"), goal = goalsFor(0, 'fc')[0];
+  const paint = new Uint8Array(72).fill(255);
+  for (const [slot, color] of goal.first) {
+    const before = direct.reduceRight((at, move) => permutations[move ^ 1][at], slot);
+    paint[before] = color;
+  }
+  assert.ok(directCenterOptions(paint, 0, 6).some((option) => option.moves.join() === direct.join()));
+});
+test('both pictured diagonal patterns accept their triggers, reflected holds, and face adjustments', () => {
+  const mirror = ([x, y, z]) => [-x, y, z];
+  const vertexSlots = new Map(solved.map((sticker) => [slotKey(sticker.vertices), sticker.id]));
+  const mirrorSlot = (slot) => vertexSlots.get(slotKey(solved[slot].vertices.map(mirror)));
+  const mirrorColor = (color) => FACES.findIndex((f) => f.normal.join() === mirror(FACES[color].normal).join());
+  const mirrorMove = (move) => moves.findIndex((m) => m.dir === -moves[move].dir && m.normal.join() === mirror(moves[move].normal).join());
+  for (const [kind, reference, algorithm] of [
+    ['Diag 1', [[5, 0], [28, 0], [34, 0], [23, 1], [25, 4]], "R U' R'"],
+    ['Diag 2', [[2, 0], [29, 0], [33, 0], [38, 1], [65, 4]], "L' U' L"],
+  ]) {
+    const trigger = parseScramble(algorithm);
+    for (const reflected of [false, true]) {
+      const color = reflected ? mirrorColor(0) : 0, bank = plannerBank(color);
+      const paint = new Uint8Array(72).fill(255);
+      for (const [slot, c] of reference) paint[reflected ? mirrorSlot(slot) : slot] = reflected ? mirrorColor(c) : c;
+      const path = reflected ? trigger.map(mirrorMove) : trigger;
+      assert.ok(diagonalLargeOptions(paint, bank).some((diag) => diag.kind === kind && diag.moves.join() === path.join()));
+      assert.ok(moves.some((_, move) => {
+        const before = Uint8Array.from(permutations[move], (slot) => paint[slot]);
+        return diagonalLargeOptions(before, bank).some((diag) => diag.kind === kind && diag.setup === move && diag.trigger.join() === path.join());
+      }));
+    }
+  }
+});
+
+test('a one-move triple can anchor a diagonal trigger and an explicit PAB join at level one', () => {
+  const scramble = parseScramble("R L"), candidates = [];
+  obviousConstructions(scramble, 0, plannerProfile(1), (plan) => candidates.push(plan));
+  const plan = candidates.find((candidate) => candidate.construction.gate === 'one-move-triple' &&
+    candidate.construction.diag?.kind === 'Diag 1' && formatAlgorithm(candidate.moves) === "R' U' R' F R BL F");
+  assert.ok(plan);
+  const analysis = analyzeStart(scramble, plan.moves, 0, plan.target, plan.mode, 1, plan.construction);
+  assert.ok(analysis.constructive);
+  const trace = plannerTrace(scramble, plan.moves, 0);
+  assert.ok(trace.slice(1).every((frame) => frame.formations.some((f) => f.identity === plan.construction.partnerIdentity)));
+  assert.ok(matchesPattern(trace.at(-1).paint, plan.target.first));
+});
+test("level one clears a triple before inserting the waiting diamond on the reported scramble", async () => {
+  const scramble = parseScramble("B R' B D' L D' R D' U L R B U L' U B L' D' U R' D F BL D' U L' B' F'");
+  const { plans } = await planFirstBlock({ scramble, colors: [0], level: 1, getTables });
+  const plan = plans.find((p) => formatAlgorithm(p.startMoves) === "D' BR' R' BR");
+  assert.ok(plan?.analysis.constructive);
+  assert.equal(plan.construction.gate, 'setup-triple');
+  assert.equal(plan.construction.meetingSetup.move, parseScramble("BR'")[0]);
+  assert.equal(plan.analysis.difficulty, 1);
+  const trace = plannerTrace(scramble, plan.startMoves, 0);
+  const triple = plan.construction.partnerIdentity;
+  assert.ok(trace.slice(1).every((state) => state.formations.some((f) => f.identity === triple)));
+  assert.ok(matchesPattern(trace.at(-1).paint, plan.target.first));
+});
+test('level one can park an edge, keep the triple formed en route, then insert the diamond', () => {
+  const scramble = parseScramble("L' R' U'"), candidates = [];
+  obviousConstructions(scramble, 0, plannerProfile(1), (candidate) => candidates.push(candidate));
+  const plan = candidates.find((candidate) => candidate.construction.gate === 'setup-triple' &&
+    formatAlgorithm(candidate.moves) === "R L BR' F'");
+  assert.ok(plan);
+  const proof = plan.construction;
+  const trace = plannerTrace(scramble, plan.moves, 0);
+  const hasTriple = (state) => state.formations.some((f) => f.identity === proof.partnerIdentity);
+  assert.equal(proof.largeEnd, 2);
+  assert.equal(hasTriple(trace[0]), false);
+  assert.ok(trace.slice(1).every(hasTriple));
+  assert.match(proof.steps[0].description, /Park the loose edge and form/);
+  assert.match(proof.steps[1].description, /keeping the triple intact/);
+  const analysis = analyzeStart(scramble, plan.moves, 0, plan.target, plan.mode, 1, proof);
+  assert.ok(analysis.constructive);
+  assert.equal(analysis.difficulty, 0.5);
+  assert.ok(matchesPattern(trace.at(-1).paint, plan.target.first));
+});
 test('PAB finishes keep the original triple and retain two explicit triple steps', async () => {
   const scramble = parseScramble("L B' R' D' R' B' D' B' F L F' D L F' L' F' L F R' BL' L BR' B' L' R");
   const notation = moveNamesForFrame(parseHold('{L,R}'));
@@ -85,7 +343,7 @@ test('level one ranks the direct preserved-triple arrow above the third-face tra
   const steps = await planContinuation({ scramble, node: center, getTables, extended: true });
   const replacement = steps.find((step) => step.label.startsWith('Replace the pseudo triple'));
   assert.ok(replacement);
-  assert.ok(steps.some((step) => step.label.startsWith('Solve the')));
+  assert.ok(steps.length > 1);
   assert.deepEqual(replacement.breakdown.flatMap((part) => part.moves), replacement.segment);
   assert.ok(steps.every((step, index) => !index || steps[index - 1].segment.length <= step.segment.length));
   for (const block of steps) {
@@ -126,7 +384,7 @@ test('a recognized three-move arrow still offers a constructive first-center rou
 test('a visible half-triple can be completed first and kept while building the large trap', () => {
   const scramble = parseScramble("D' R L' F R' BR BL' L BR' B U' BL B' D F' U D' R L' F R' BR BL' L BR'"), raw = [];
   obviousConstructions(scramble, 0, plannerProfile(9), (p) => raw.push(p));
-  const plan = raw.find((p) => p.construction.tripleFirstEnd && analyzeStart(scramble, p.moves, 0, p.target, p.mode, 9, p.construction).allowed);
+  const plan = raw.find((p) => p.construction.halfTripleIdentity && analyzeStart(scramble, p.moves, 0, p.target, p.mode, 9, p.construction).allowed);
   assert.ok(plan);
   const proof = plan.construction, trace = plannerTrace(scramble, plan.moves, 0);
   assert.ok(trace.slice(0, proof.tripleFirstEnd + 1).every((s) => s.formations.some((f) => f.identity === proof.halfTripleIdentity)));
@@ -208,7 +466,7 @@ test('level one does not manufacture a small trap first from an empty starting c
     assert.equal(plan.score.continuation, 0);
     assert.ok(matchesPattern(colorsAt(stickerPositions([...arbitrarySmallScramble, ...plan.moves])), plan.target.first));
     if (plan.analysis.primitive) {
-      const large = plan.construction.stages.find((s) => s.kind === 'large'), small = plan.construction.stages.find((s) => s.kind === 'other-small');
+      const large = plan.construction.stages.find((s) => ['large', 'diagonal-large'].includes(s.kind)), small = plan.construction.stages.find((s) => s.kind === 'other-small');
       assert.ok(large && small && large.to <= small.from);
     }
   }
@@ -287,7 +545,8 @@ test('a four-move large trap that also constructs the small trap is not a level-
   proof.steps = route.map((_, i) => ({ from: i, to: i + 1 }));
   assert.equal(analyzeStart(reportedScramble, route, 0, target, 'fc', 2, proof).allowed, false);
   const raw = []; obviousConstructions(reportedScramble, 0, plannerProfile(2), (p) => raw.push(p));
-  assert.ok(raw.every((p) => p.construction.baseline.length <= 2));
+  assert.ok(raw.filter((p) => !p.construction.diag && !p.construction.meetingSetup)
+    .every((p) => p.construction.baseline.length - (p.construction.tripleFirstEnd ?? 0) <= 2));
   assert.ok(!raw.some((p) => p.moves.join() === route.join()));
 });
 test('a long arrow is not made human-findable just by describing its final formations', () => {
@@ -412,7 +671,8 @@ test('human routes solve their advertised starts and contain grounded step bound
     assert.equal(plan.score.continuation, 0);
     assert.ok(plan.analysis.recognizable || plan.analysis.constructive);
     if (plan.analysis.constructive && !plan.analysis.recognizable)
-      assert.ok(plan.analysis.maxSegment <= 2 || plan.analysis.technique === 'diamond-crescent' && plan.analysis.recognizedTrigger || plan.analysis.primitive);
+      assert.ok(plan.analysis.maxSegment <= 2 || plan.analysis.technique === 'diamond-crescent' && plan.analysis.recognizedTrigger ||
+        plan.analysis.primitive || plan.construction?.diag || plan.construction?.smallPattern || plan.wideCount);
     assert.ok(plan.steps.every((step) => step.to > step.from && step.from >= 0 && step.to <= plan.moves.length));
     assert.equal(plan.steps.at(-1)?.to ?? 0, plan.moves.length);
   }

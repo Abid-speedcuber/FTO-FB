@@ -1,11 +1,14 @@
 import { solved, names, solutionMask, stickerPositions, goalsFor } from './fto.js';
 import { leadingFaceAdjustments } from './center-adjustments.js';
-import { plannerTrace, formationName, startCategory, matchesPattern, centerEdgeFaces, largeTargetsExistingEdge, preservesTriples } from './planner-formations.js';
-import { analyzeDiamondCrescent } from './planner-crescent.js';
+import { plannerTrace, plannerBank, formationName, startCategory, matchesPattern, centerEdgeFaces, largeTargetsExistingEdge, preservesTriples, edgeFirstMeetingFace } from './planner-formations.js';
+import { analyzeDiamondCrescent, includesFormation } from './planner-crescent.js';
 import { analyzePrimitiveCenter } from './planner-primitive.js';
 import { analyzeSpikes } from './planner-spikes.js';
+import { diagonalLargeOptions } from './planner-diagonal.js';
+import { smallTrapOptions } from './planner-small-trap.js';
+import { analyzeGlowstick } from './planner-glowstick.js';
 
-export const PLANNER_VERSION = 21;
+export const PLANNER_VERSION = 26;
 export function plannerProfile(level) {
   const n = Math.max(1, Math.min(15, Math.round(level)));
   return { level: n, centerDepth: n >= 5 ? 4 : n >= 2 ? 3 : 2, arrowDepth: n >= 4 ? 3 : 2,
@@ -22,8 +25,12 @@ export function analyzeStart(scramble, moves, color, target, mode, level, constr
   if (construction?.kind === 'diamond-crescent') return analyzeDiamondCrescent(scramble, moves, color, target, construction, plannerProfile(level));
   if (construction?.kind === 'primitive-center') return analyzePrimitiveCenter(scramble, moves, color, target, construction, level);
   if (construction?.kind === 'spikes-center') return analyzeSpikes(scramble, moves, color, target, construction, plannerProfile(level));
-  const trace = plannerTrace(scramble, moves, color), end = trace.at(-1), category = startCategory(target, color, mode),
-    required = solutionMask(stickerPositions([...scramble, ...moves]), target),
+  const trace = plannerTrace(scramble, moves, color), end = trace.at(-1), category = startCategory(target, color, mode);
+  if (mode === 'pseudo-arrow') {
+    const glowstick = analyzeGlowstick(trace, color, target, category, level);
+    if (glowstick) return glowstick;
+  }
+  const required = solutionMask(stickerPositions([...scramble, ...moves]), target),
     initial = [...required].map((id) => [trace[0].positions[id], solved[id].color]),
     faceAdjustments = leadingFaceAdjustments(initial, moves, color),
     afterFirst = initial.map(([slot, paint]) => [trace[1]?.positions[trace[0].positions.indexOf(slot)] ?? slot, paint]),
@@ -68,14 +75,44 @@ export function analyzeStart(scramble, moves, color, target, mode, level, constr
     secondaryMoves = construction ? Math.max(0, (mainEvents.find((e) => e.component.identity === secondaryIdentity)?.formed ?? primaryEnd) - primaryEnd) : 0,
     largeMoves = smallFirst ? secondaryMoves : (construction?.baseline.length ?? 0) - (construction?.tripleFirstEnd ?? 0),
     smallMoves = smallFirst ? construction.baseline.length : secondaryMoves,
-    withinTrapBudget = !construction || largeMoves <= profile.maxTrapMoves && (mode !== 'fc' || smallMoves <= profile.maxTrapMoves),
     coupledReservedTrap = !!construction?.deferredDiamond && !!trace[construction.largeEnd]?.formations.some((f) => f.identity === construction.partnerIdentity);
   const diamondEnd = (construction?.diamondEnd ?? 0) + (insertion && insertion.gap < (construction?.diamondEnd ?? 0) ? 1 : 0),
     startingDiamond = trace[diamondEnd]?.formations.find((f) => f.identity === construction?.diamondIdentity),
     completedLarge = trace[primaryEnd]?.formations.find((f) => f.identity === construction?.largeIdentity),
+    primaryFrom = construction?.tripleFirstEnd ?? 0,
+    diagonal = construction?.diag?.from === primaryFrom && completedLarge &&
+      diagonalLargeOptions(trace[primaryFrom].paint, plannerBank(color)).find((candidate) =>
+        candidate.kind === construction.diag.kind && candidate.goal.key === completedLarge.key &&
+        candidate.moves.join() === moves.slice(primaryFrom, primaryEnd).join()),
+    smallPattern = construction?.smallPattern,
+    recognizedSmall = smallPattern && smallPattern.from === primaryEnd && trace[smallPattern.to] &&
+      smallTrapOptions(trace[primaryEnd].paint, color, smallPattern.to - smallPattern.from).some((recipe) =>
+        recipe.label === smallPattern.label && recipe.moves.join() === moves.slice(smallPattern.from, smallPattern.to).join() &&
+        trace[smallPattern.to].formations.some((f) => f.key === recipe.goal.key && f.identity === construction.partnerIdentity)),
+    meetingSetup = construction?.meetingSetup,
+    clearedTriple = primaryEnd === 3 && meetingSetup?.gap === 1 && meetingSetup.move === moves[1] && completedLarge &&
+      completedLarge.identity.split(':')[1].split(',').every((id) => trace[1].positions[id] === trace[2].positions[id]) &&
+      trace[1].formations.some((f) => f.identity === construction.partnerIdentity &&
+        f.identity.split(':')[1].split(',').some((id) => trace[1].positions[id] !== trace[2].positions[id])),
+    meetingFace = (primaryEnd - primaryFrom === 2 || clearedTriple) && diamondEnd === primaryFrom && startingDiamond && completedLarge &&
+      edgeFirstMeetingFace(trace[primaryFrom], trace[primaryFrom + 1], trace[primaryEnd], startingDiamond, completedLarge, color),
+    setupTriple = construction?.gate === 'setup-triple' && meetingFace &&
+      !trace[0].formations.some((f) => f.identity === construction.partnerIdentity) &&
+      trace.slice(1).every((state) => state.formations.some((f) => f.kind === 'triple' && f.identity === construction.partnerIdentity)),
+    oneMoveTriple = construction?.gate === 'one-move-triple' && primaryFrom === 1 &&
+      !trace[0].formations.some((f) => f.identity === construction.partnerIdentity) &&
+      trace.slice(1).every((state) => state.formations.some((f) => f.kind === 'triple' && f.identity === construction.partnerIdentity)),
+    smallEvent = mainEvents.find((event) => event.component.kind === 'small'),
+    stagedSmall = mode === 'fc' && construction?.primaryKind === 'large' && primaryEnd === 0 &&
+      smallEvent && smallEvent.formed === smallMoves && trace.slice(0, 2).some((state, from) =>
+        smallMoves - from <= profile.maxTrapMoves && state.formations.some((diamond) =>
+          diamond.kind === 'diamond' && includesFormation(smallEvent.component, diamond) &&
+          trace.slice(from, smallMoves + 1).every((t) => t.formations.some((f) => f.identity === diamond.identity)))),
+    withinTrapBudget = !construction || (diagonal || largeMoves - (clearedTriple && setupTriple ? 1 : 0) <= profile.maxTrapMoves) &&
+      (mode !== 'fc' || recognizedSmall || stagedSmall || smallMoves <= profile.maxTrapMoves),
     preservationReason = !!construction?.preservedFormation && trace.slice(0, primaryEnd + 1).every((state) =>
       state.formations.some((f) => f.identity === construction.preservedFormation)),
-    edgeDestination = !primaryEnd || smallFirst || preservationReason || !!(startingDiamond && completedLarge &&
+    edgeDestination = !primaryEnd || smallFirst || preservationReason || meetingFace || diagonal || !!(startingDiamond && completedLarge &&
       largeTargetsExistingEdge(centerEdgeFaces(trace[diamondEnd].positions, color), startingDiamond.pattern, completedLarge.pattern, color));
   // An existing triple can justify a detour, but finding a meeting face for
   // both the diamond and the loose edge still adds work at level one.
@@ -93,7 +130,7 @@ export function analyzeStart(scramble, moves, color, target, mode, level, constr
     construction.steps.every((s, i) => s.from === (construction.steps[i - 1]?.to ?? 0) && s.to > s.from) &&
     (construction.steps.at(-1)?.to ?? 0) === moves.length &&
     (!construction.deferredDiamond || profile.reserveDiamond) &&
-    (!construction.tripleFirstEnd || profile.buildTriple && construction.tripleFirstEnd <= profile.maxTrapMoves &&
+    (!construction.tripleFirstEnd || oneMoveTriple || profile.buildTriple && construction.tripleFirstEnd <= profile.maxTrapMoves &&
       trace[0].formations.some((f) => f.kind === 'half-triple' && f.identity === construction.halfTripleIdentity &&
         f.identity.split(':')[1].split(',').every((id) => construction.partnerIdentity.split(':')[1].split(',').includes(id))) &&
       trace.slice(0, construction.tripleFirstEnd + 1).every((s) => s.formations.some((f) => f.identity === construction.halfTripleIdentity)) &&
@@ -103,8 +140,11 @@ export function analyzeStart(scramble, moves, color, target, mode, level, constr
     withinTrapBudget && !coupledReservedTrap &&
     (!insertion || insertion.benefit && insertion.benefit.trap === (smallFirst ? 'large' : 'small') &&
       (insertion.benefit.before == null || insertion.benefit.after < insertion.benefit.before)) &&
-    (mode === 'fc' || construction.gate === 'existing-triple' || profile.buildTriple && construction.gate === 'visible-half-triple'),
-    constructive = !!evidence && mainEvents.length === 2 && !breaks && maxSegment <= profile.maxSegment;
+    (mode === 'fc' || construction.gate === 'existing-triple' || oneMoveTriple || setupTriple || profile.buildTriple && construction.gate === 'visible-half-triple'),
+    readableSteps = maxSegment <= profile.maxSegment || (diagonal || recognizedSmall) && construction.steps.every((s) =>
+      s.to - s.from <= profile.maxSegment || diagonal && s.from === primaryEnd - 3 && s.to === primaryEnd ||
+      recognizedSmall && s.from >= smallPattern.from && s.to === smallPattern.to),
+    constructive = !!evidence && mainEvents.length === 2 && !breaks && readableSteps;
   const steps = construction?.steps ?? boundaries.slice(1).map((to, i) => {
     const from = boundaries[i], formed = events.filter((e) => e.formed === to).map((e) => formationName(e.component)),
       keptEvents = events.filter((e) => e.formed <= from && e.present.slice(from, to + 1).every(Boolean)),
@@ -119,9 +159,11 @@ export function analyzeStart(scramble, moves, color, target, mode, level, constr
   const preserved = events.filter((e) => e.formed === 0).map((e) => formationName(e.component));
   return { category, recognizable, constructive, allowed: recognizable || constructive, faceAdjustments, depthFourAdjustment,
     breaks, simultaneous, maxSegment, trapMoves: { large: largeMoves, small: smallMoves, secondary: secondaryMoves }, withinTrapBudget, coupledReservedTrap, edgeDestination, preserved, steps,
-    difficulty: breaks * 4 + simultaneous * 2 + Math.max(0, maxSegment - 2) * 1.5 + (construction?.deferredDiamond ? 1 : 0) + (thirdFaceTrap ? 2 : 0),
+    difficulty: breaks * 4 + simultaneous * 2 + (diagonal || recognizedSmall ? 0.5 : Math.max(0, maxSegment - 2) * 1.5) + (construction?.deferredDiamond ? 1 : 0) +
+      (meetingFace ? clearedTriple ? 1 : 0.5 : thirdFaceTrap ? 2 : 0),
     summary: !moves.length ? `${category.name} is already formed.` : constructive && construction.deferredDiamond
       ? 'Save the existing diamond for the small trap. Build the large trap from the other pieces, then use the saved diamond immediately.'
+      : constructive && oneMoveTriple ? 'Make the triple in one move and keep it intact while building the large trap.'
       : constructive && construction.insertion ? `Follow the obvious ${smallFirst ? 'small' : 'large'}-trap solution. Insert a move that builds the next diamond without moving the trap’s pieces, then use that diamond to make the ${smallFirst ? 'large' : 'small'} trap easier.` : preserved.length
       ? `Start with the ${preserved.join(' and ')} already intact.`
       : constructive ? `Build the ${[...events].sort((a, b) => a.formed - b.formed).map((e) => formationName(e.component)).join(', then the ')} in separate stages.`
@@ -133,7 +175,9 @@ export function scorePlan(plan) {
     difficulty = analysis.difficulty * 2, continuation = plan.evaluateContinuation === false ? 0 : plan.continuation ? 8 * Math.log2(plan.continuation.length + 1)
       : plan.horizon === 'start' ? 8 * Math.log2((plan.continuationEstimate ?? 0) + 1) : 40,
     total = +(start + difficulty + continuation).toFixed(2),
-    rank = plan.engineAssisted ? plan.continuation ? plan.moves.length + total / 100000 : 1000 + total : total;
+    patternBonus = analysis.constructive && plan.construction?.smallPattern && plan.startMoves.length > 0
+      ? analysis.category.cost * (moveCost(plan.startMoves.length) - moveCost(plan.startMoves.length - 1)) + 0.25 : 0,
+    rank = plan.engineAssisted ? plan.continuation ? plan.moves.length + total / 100000 : 1000 + total : total - patternBonus;
   return { start, difficulty, continuation, total, rank };
 }
 

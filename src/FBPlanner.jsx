@@ -6,13 +6,14 @@ import { useAccount } from './account.js';
 import { useSession } from './use-session.js';
 import { readSession } from './session.js';
 import { FACES, names, parseScramble } from './model/fto.js';
-import { formatAlgorithm, moveNamesForFrame } from './view-notation.js';
+import { formatAlgorithm, moveNamesForFrame, turnName } from './view-notation.js';
 import { DEFAULT_CIF_FRAME } from './vendor/orientation.js';
 import { PLANNER_VERSION } from './model/planner-analysis.js';
 import ScrambleInput from './ScrambleInput.jsx';
 import HoldInput from './HoldInput.jsx';
 import PlannerContinuations from './PlannerContinuations.jsx';
 import { PLANNER_LEVELS, nearestPlannerLevel } from './planner-preferences.js';
+import { holdForPlan, recommendedFrame } from './model/planner-hold.js';
 
 const levelName = (n) => n === 15 ? 'Optimal FB engine' : n === 14 ? 'Advanced influence' : n === 13 ? 'Engine-assisted starts' : n === 12 ? 'Challenge' : n === 11 ? 'Top human' : n >= 10 ? 'Full FB planning' : n >= 7 ? 'FC+1 planning' : 'Start planning';
 const checkpointNames = { fc: 'FC', 'pseudo-fc+1': 'PFC+1', 'fc+1': 'FC+1', fb: 'FB' };
@@ -38,7 +39,7 @@ function setupIndices(plan) {
     if (plan.startMoves[at] === move) indices.add(at);
   });
   const construction = influence?.baselineConstruction ?? plan.construction;
-  const setup = construction?.insertion ?? construction?.preparation;
+  const setup = construction?.insertion ?? construction?.preparation ?? construction?.meetingSetup;
   if (setup) {
     const at = setup.gap + (influence && influence.gap <= setup.gap ? inserted.length : 0);
     const original = construction.unsimplifiedMoves;
@@ -49,12 +50,17 @@ function setupIndices(plan) {
   return indices;
 }
 
-function PlanMoves({ moves, frame, setup, offset = 0 }) {
-  const names = moveNamesForFrame(frame);
-  return moves.map((move, index) => <React.Fragment key={index}>
-    {index > 0 && ' '}
-    {setup.has(offset + index) ? <span className="planner-setup-move" aria-label={`${names[move]}, setup move`}>{names[move]}</span> : names[move]}
-  </React.Fragment>);
+function PlanMoves({ moves, frame, hold, setup, offset = 0 }) {
+  return moves.map((move, index) => {
+    const at = offset + index;
+    const grip = at === 0 ? hold?.start : hold?.regrip?.at === at ? hold.regrip.hold : null;
+    const name = turnName(move, moveNamesForFrame(recommendedFrame(hold, at) ?? frame));
+    return <React.Fragment key={index}>
+      {index > 0 && ' '}
+      {grip && <span className="planner-hold-marker">{grip}{' '}</span>}
+      {setup.has(at) ? <span className="planner-setup-move" aria-label={`${name}, setup move`}>{name}</span> : name}
+    </React.Fragment>;
+  });
 }
 export default function FBPlanner({ stickerBrightness }) {
   const [saved] = useState(() => readSession('fto-fb-planner')),
@@ -66,21 +72,32 @@ export default function FBPlanner({ stickerBrightness }) {
     [progress, setProgress] = useState(''), [error, setError] = useState(saved?.version === PLANNER_VERSION ? saved.error ?? '' : ''), [result, setResult] = useState(saved?.version === PLANNER_VERSION ? saved.result ?? null : null),
     [feedback, setFeedback] = useState(false), [reports, setReports] = useState(false), [copied, setCopied] = useState(false),
     [viewRequest, setViewRequest] = useState(null), holdInput = useRef(), worker = useRef(), job = useRef(0),
+    [freeHold, setFreeHold] = useState(saved?.freeHold ?? false),
     { profile } = useAccount();
-  useSession('fto-fb-planner', { version: PLANNER_VERSION, text, level, colors, active, plans, selectedId: selected, branch, status, error, result });
+  useSession('fto-fb-planner', { version: PLANNER_VERSION, text, level, colors, active, plans, selectedId: selected, branch, status, error, result, freeHold });
   useEffect(() => () => worker.current?.terminate(), []);
   const selectedPlan = plans.find((plan) => plan.id === selected) ?? null, viewing = selectedPlan && (branch ?? selectedPlan),
     solutionKey = JSON.stringify([viewing?.moves, viewing?.color, viewing?.target]), solution = useMemo(() => viewing ? {
     moves: viewing.moves, color: viewing.color, target: viewing.target,
   } : undefined, [solutionKey]), busy = status === 'searching';
   const selectedSetup = selectedPlan ? setupIndices(selectedPlan) : null;
+  const holds = useMemo(() => new Map(plans.map((plan) => [plan.id, holdForPlan(plan)])), [plans]);
+  const playbackHold = freeHold ? null : branch?.hold ?? holds.get(selected);
   function receivePlans(next) {
     setPlans(next);
     setSelected((old) => next.some((plan) => plan.id === old) ? old : null);
   }
   async function copy() {
     try {
-      await navigator.clipboard.writeText(plans.map((plan) => formatAlgorithm(plan.moves, frame)).join('\n'));
+      await navigator.clipboard.writeText(plans.map((plan) => {
+        const hold = freeHold ? null : holds.get(plan.id);
+        if (!hold) return formatAlgorithm(plan.moves, frame);
+        const split = hold.regrip?.at ?? plan.moves.length;
+        const start = [hold.start, formatAlgorithm(plan.moves.slice(0, split), recommendedFrame(hold, 0))];
+        if (hold.regrip) start.push(hold.regrip.hold, formatAlgorithm(plan.moves.slice(split), recommendedFrame(hold, split)));
+        if (hold.finish) start.push(hold.finish);
+        return start.join(' ');
+      }).join('\n'));
       setCopied(true); setTimeout(() => setCopied(false), 1600);
     } catch { setError('Could not copy plans.'); }
   }
@@ -133,17 +150,21 @@ export default function FBPlanner({ stickerBrightness }) {
       <div className="results-bar"><div className="results-summary">
         <span role="status">{busy ? progress : plans.length ? `${plans.length} ${plans.length === 1 ? 'plan' : 'plans'} · level ${active.level}${result?.optimalDepth != null ? ` · ${result.optimalDepth} moves, optimal` : ''}${status === 'stopped' ? ' · stopped' : ''}` : status === 'done' ? 'No plan found within this search budget.' : status === 'stopped' ? 'Stopped.' : ''}</span>
         <HoldInput ref={holdInput} frame={frame} onCommit={(hold) => setViewRequest({ frame: hold })} />
+        <label className="planner-free-hold"><input type="checkbox" checked={freeHold} onChange={(event) => setFreeHold(event.target.checked)} /> Free hold</label>
       </div>{plans.length > 0 && <button type="button" className="quiet" onClick={copy}>{copied ? 'Copied' : 'Copy all'}</button>}</div>
       {(active.setup || plans.length > 0) && <div className="active-scramble"><span>Scramble</span><code>{formatAlgorithm(active.scramble) || 'Solved state'}</code></div>}
       {plans.map((plan) => {
         const setup = setupIndices(plan);
+        const hold = freeHold ? null : holds.get(plan.id);
         return <article key={plan.id} className={`planner-plan ${selected === plan.id ? 'selected' : ''}`} data-opening={openingType(plan)}>
         <button className="planner-plan-select" type="button" onClick={() => { setBranch(null); setSelected(plan.id); }} aria-pressed={selected === plan.id}>
           <span className="planner-plan-meta"><strong>{openingLabel(plan)}</strong><span>{names[plan.color]}</span><span>{plan.startMoves.length} start{plan.continuation?.length ? ` + ${plan.continuation.length} next` : ''}</span></span>
-          <code>{plan.startMoves.length ? <PlanMoves moves={plan.startMoves} frame={frame} setup={setup} /> : 'Already formed'}
+          <code>{plan.startMoves.length ? <PlanMoves moves={plan.startMoves} frame={frame} setup={setup} hold={hold} /> :
+            <>{!plan.continuation?.length && hold && <span className="planner-hold-marker">{hold.start}{' '}</span>}Already formed</>}
             {plan.continuation?.length > 0 && <span className={plan.autoContinuation ? 'planner-muted-continuation' : undefined}>
-              {plan.autoContinuation ? ' → ' : ' / '}{formatAlgorithm(plan.continuation, frame)}
+              {plan.autoContinuation ? ' → ' : ' / '}<PlanMoves moves={plan.continuation} frame={frame} setup={setup} hold={hold} offset={plan.startMoves.length} />
             </span>}
+            {hold?.finish && <span className="planner-hold-marker">{' → '}{hold.finish}</span>}
           </code>
         </button>
         {(plan.continuationStatus === 'budget-limited' || plan.continuationStatus === 'not-searched' && plan.horizon !== 'start') && <span className="planner-unverified">Continuation unverified</span>}
@@ -152,7 +173,7 @@ export default function FBPlanner({ stickerBrightness }) {
           <p>{plan.analysis.summary}</p>
           {plan.construction?.simplifications?.map((change, i) => <p key={i}><code>{formatAlgorithm(change.before, frame)} = {formatAlgorithm(change.after, frame) || 'cancel'}</code></p>)}
           {plan.steps.length > 0 && <ol className="planner-steps">{plan.steps.map((step, i) => <li key={i}>
-            <code><PlanMoves moves={plan.moves.slice(step.from, step.to)} frame={frame} setup={setup} offset={step.from} /></code>
+            <code><PlanMoves moves={plan.moves.slice(step.from, step.to)} frame={frame} setup={setup} offset={step.from} hold={hold} /></code>
             <span>{step.description}</span>
           </li>)}</ol>}
           <details><summary>Score {plan.score.total}</summary><dl className="planner-costs"><dt>Moves × type</dt><dd>{plan.score.start.toFixed(2)}</dd><dt>Findability</dt><dd>{plan.score.difficulty.toFixed(2)}</dd>{plan.evaluateContinuation !== false && <><dt>{plan.continuationEstimate != null ? 'Continuation lower bound' : 'Continuation'}</dt><dd>{plan.score.continuation.toFixed(2)}</dd></>}</dl></details>
@@ -162,12 +183,13 @@ export default function FBPlanner({ stickerBrightness }) {
           key={`${plan.id}:${plan.startMoves.join('.')}`}
           node={plan.autoContinuation ? { color: plan.color, moves: plan.moves, finalMode: plan.finalMode, target: plan.target } :
             { color: plan.color, moves: plan.startMoves, finalMode: plan.startMode, target: plan.startTarget ?? plan.target }}
-          scramble={active.scramble} frame={frame} level={active.level} onSelect={setBranch}
+          scramble={active.scramble} frame={frame} level={active.level} onSelect={setBranch} freeHold={freeHold} openingHold={holdForPlan(plan)}
           previewSecond={!plan.autoContinuation && active.level === 1 && plan.startMoves.length <= 2 && plan.analysis.category.key === 'ab'} />}
       </article>;
       })}
     </div><Viewer sessionKey="fto-planner-viewer" scramble={active.scramble} colors={active.colors} mode={viewing?.finalMode ?? 'fb'} setup={active.setup ?? Boolean(active.scramble.length || plans.length)}
       solution={solution} selectionKey={selected} startAt={viewing === branch && branch ? branch.moves.length - branch.segment.length : 0} stickerBrightness={stickerBrightness} onFrameChange={setFrame}
+      holdPlan={playbackHold}
       movePresentation={selectedPlan && ((index) => selectedSetup.has(index) ? 'planner-setup-move' :
         selectedPlan.autoContinuation && index >= selectedPlan.startMoves.length && index < selectedPlan.moves.length
           ? 'planner-muted-continuation' : undefined)}

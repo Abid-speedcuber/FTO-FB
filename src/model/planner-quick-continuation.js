@@ -40,8 +40,8 @@ export async function quickContinuations({ scramble, plan, getTables }) {
   });
   const ordinary = await next(startMoves);
   const routes = ordinary.map((branch) => ({ branch, opening: startMoves }));
-  const best = ordinary[0]?.moves.length ?? startMoves.length + 7;
-  if (best > startMoves.length + 1) {
+  const best = ordinary.length ? Math.min(...ordinary.map((branch) => branch.moves.length)) : startMoves.length + 7;
+  if (best > startMoves.length + 1 && plan.analysis.technique !== 'glowstick') {
     const candidates = insertionOptions(scramble, plan, tables)
       .filter((option) => option.moves.length + option.bound <= best);
     for (const option of candidates.slice(0, 12)) {
@@ -55,7 +55,8 @@ export async function quickContinuations({ scramble, plan, getTables }) {
       }
     }
   }
-  const sorted = routes.sort((a, b) => a.branch.moves.length - b.branch.moves.length ||
+  const cost = (route) => route.opening.length + (route.branch.smallTrapCost ?? route.branch.segment.length);
+  const sorted = routes.sort((a, b) => cost(a) - cost(b) ||
     Number(Boolean(a.insertion)) - Number(Boolean(b.insertion)));
   const unique = new Set();
   const choices = sorted.filter(({ branch }) => {

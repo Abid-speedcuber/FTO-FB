@@ -1,14 +1,34 @@
 import { colorsAt, stickerPositions, solutionMask } from './fto.js';
 import { solve, solveSelected, lowerBound, initialCoordinates } from './search.js';
-import { plannerBank, movedColors, matchesPattern, startCategory, formationName } from './planner-formations.js';
+import { plannerBank, movedColors, matchesPattern, startCategory, formationName, plannerTrace } from './planner-formations.js';
 import { obviousConstructions, diamondCrescents, spikesConstructions, visibleSetup } from './planner-construction.js';
 import { analyzeStart, analyzeContinuation, plannerProfile, scorePlan, PLANNER_VERSION } from './planner-analysis.js';
 import { everyMoveChangesPattern } from './planner-crescent.js';
 import { primitiveFirstCenters } from './planner-primitive.js';
 import { quickContinuations } from './planner-quick-continuation.js';
+import { holdForPlan } from './planner-hold.js';
+import { wideCenterPlans } from './planner-wide.js';
+import { visibleGlowsticks } from './planner-glowstick.js';
 
 const limitReached = (error) => error.code === 'SEARCH_TIMEOUT' || /node limit/.test(error.message);
 const enough = () => Object.assign(new Error('Candidate limit reached'), { code: 'CANDIDATE_LIMIT' });
+function rankBuiltLargeTrap(plans, scramble, color) {
+  const existing = plannerTrace(scramble, [], color)[0].formations.filter(({ kind }) => kind === 'large');
+  if (!existing.length) return;
+  const keepsLarge = (plan) => {
+    const trace = plannerTrace(scramble, plan.startMoves, color);
+    return existing.some(({ identity }) => trace.every((state) => state.formations.some((part) => part.identity === identity)));
+  };
+  const choices = [...plans].filter((plan) => plan.color === color)
+    .map((plan) => ({ plan, keepsLarge: keepsLarge(plan) }));
+  if (!choices.some(({ plan, keepsLarge }) => keepsLarge && plan.startMode === 'fc' && plan.analysis.constructive)) return;
+  for (const { plan, keepsLarge } of choices) {
+    if (keepsLarge) continue;
+    plan.analysis = { ...plan.analysis, difficulty: plan.analysis.difficulty + 2 };
+    plan.score = scorePlan(plan);
+  }
+}
+
 function finalize(raw, scramble, level) {
   if (level < 12 && !everyMoveChangesPattern(stickerPositions(scramble), raw.moves,
     solutionMask(stickerPositions([...scramble, ...raw.moves]), raw.target))) return null;
@@ -28,8 +48,29 @@ function finalize(raw, scramble, level) {
   plan.score = scorePlan(plan); return plan;
 }
 export function displayBatch(plans) {
-  const sorted = [...plans].sort((a, b) => (a.score.rank ?? a.score.total) - (b.score.rank ?? b.score.total) || a.moves.length - b.moves.length),
-    alternatives = new Map();
+  const entries = [...plans].map((plan) => ({ plan, hold: holdForPlan(plan) }));
+  const diagonals = new Map();
+  // Keep the quick large-trap variations. For longer openings, a diagonal
+  // can replace a slower finish from the exact same checkpoint.
+  const trapOpening = (plan) => plan.startMode === 'fc' && plan.construction?.largeEnd >= 3
+    ? `${plan.color}:${plan.startMoves.slice(0, plan.construction.largeEnd).join('.')}` : null;
+  for (const entry of entries) {
+    const key = trapOpening(entry.plan);
+    if (key == null || !entry.plan.construction.smallPattern || entry.plan.continuation?.length) continue;
+    const group = diagonals.get(key) ?? [];
+    group.push(entry);
+    diagonals.set(key, group);
+  }
+  const sorted = entries.filter(({ plan, hold }) => plan.continuation?.length ||
+    !diagonals.get(trapOpening(plan))?.some(({ plan: alternative, hold: grip }) =>
+      alternative.startMoves.length < plan.startMoves.length &&
+      alternative.startMoves.length + (grip?.cost ?? 0) <= plan.startMoves.length + (hold?.cost ?? 0)))
+    .sort((a, b) => {
+      const rank = ({ plan }) => plan.score.rank ?? plan.score.total;
+      const effort = ({ plan, hold }) => plan.optimal ? 0 : hold?.cost ?? 0;
+      return rank(a) - rank(b) || effort(a) - effort(b) || a.plan.moves.length - b.plan.moves.length;
+    }).map(({ plan }) => plan);
+  const alternatives = new Map();
   for (const plan of sorted) if (plan.analysis.constructive) {
     const key = `${plan.color}:${plan.startMode === 'fc' ? 'center' : 'arrow'}`;
     const current = alternatives.get(key);
@@ -73,9 +114,10 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
     if (!raw.has(key) && count < capacity) { raw.set(key, candidate); pools.set(pool, count + 1); }
   };
   for (const color of colors) {
+    const glowstickDepth = level >= 9 && visibleGlowsticks(plannerTrace(scramble, [], color)[0], color).length ? 4 : 3;
     for (const mode of ['fc', 'pseudo-arrow']) {
       const tables = await getTables(color, mode), bound = lowerBound(tables, initialCoordinates(tables, scramble)),
-        maximum = level >= 12 ? Math.max(bound, 5) : mode === 'fc' ? profile.adjustedCenterDepth : Math.max(profile.arrowDepth, 3);
+        maximum = level >= 12 ? Math.max(bound, 5) : mode === 'fc' ? profile.adjustedCenterDepth : Math.max(profile.arrowDepth, glowstickDepth);
       for (let depth = bound; depth <= maximum; depth++) {
         let count = 0, complete = false;
         onProgress({ message: `${mode === 'fc' ? 'First center' : 'Arrow block'} · ${depth} moves`, color, depth });
@@ -118,6 +160,7 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
       plans.set(plan.id, plan);
     }
   }
+  if (level <= 2) for (const color of colors) rankBuiltLargeTrap(plans.values(), scramble, color);
   if (profile.horizon === 'start' && profile.evaluateContinuation) {
     for (const color of colors) {
       const tables = await getTables(color, 'fb');
@@ -195,7 +238,7 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
       plan.score = scorePlan(plan); onPlans(displayBatch(plans.values()));
     }
     if (profile.insertions) {
-      const bases = shortlist.filter((p) => p.continuation?.length).slice(0, level >= 14 ? 8 : 4);
+      const bases = shortlist.filter((p) => p.continuation?.length && p.analysis.technique !== 'glowstick').slice(0, level >= 14 ? 8 : 4);
       for (const base of bases) {
         const source = raw.get(`${base.color}:${base.startMode}:${base.startMoves.join('.')}:${base.analysis.category.key}`);
         if (!source) continue;
@@ -238,7 +281,9 @@ export async function planFirstBlock({ scramble, colors, level, getTables, onPro
       }
     }
   }
-  const result = displayBatch(plans.values()); onPlans(result);
+  const baseline = displayBatch(plans.values());
+  const result = displayBatch([...baseline, ...wideCenterPlans(baseline, level)]);
+  onPlans(result);
   return { plans: result, profile, version: PLANNER_VERSION, proofs, examined: raw.size, truncated,
     elapsed: performance.now() - started, fallback: result.length === 0 };
 }

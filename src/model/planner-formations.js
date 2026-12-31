@@ -1,10 +1,10 @@
-import { goalsFor, physicalGroups, solved, stickerPositions, colorsAt, permutations, names } from './fto.js';
+import { goalsFor, physicalGroups, solved, stickerPositions, colorsAt, permutations, turnPermutations, names } from './fto.js';
 import { goalCategory } from './goal-filters.js';
 
 const pieces = physicalGroups(), pieceAt = new Map(pieces.flatMap((p, i) => p.map((slot) => [slot, i]))),
   kindAt = new Map(pieces.flatMap((p) => p.map((slot) => [slot, p.length]))), banks = new Map();
 const key = (pattern) => [...pattern].sort((a, b) => a[0] - b[0]).map((p) => p.join(':')).join(',');
-const adjacent = (a, b) => solved[a].vertices.filter((v) => solved[b].vertices.some((w) => v.every((x, i) => x === w[i]))).length === 2;
+export const adjacent = (a, b) => solved[a].vertices.filter((v) => solved[b].vertices.some((w) => v.every((x, i) => x === w[i]))).length === 2;
 export const matchesPattern = (paint, pattern) => pattern.every(([slot, color]) => paint[slot] === color);
 export function centerEdgeFaces(positions, color) {
   return new Map(pieces.filter((p) => p.length === 2 && p.some((id) => solved[id].color === color)).map((p) => {
@@ -21,6 +21,21 @@ export function largeTargetsExistingEdge(edgeFaces, diamond, large, color) {
 export function diamondConnectionColor(pattern, color) {
   return plannerBank(color).formations.find((f) => f.kind === 'diamond' && f.pattern.length === pattern.length &&
     pattern.every(([slot, paint]) => f.pattern.some(([s, c]) => s === slot && c === paint)))?.connectsTo;
+}
+
+// The first turn parks the loose edge while the original diamond waits.
+// The second turn must put that same diamond into the new large trap.
+export function edgeFirstMeetingFace(start, setup, end, diamond, large, color) {
+  const ids = (formation) => formation.identity.split(':')[1].split(',').map(Number);
+  const diamondIds = ids(diamond), largeIds = new Set(ids(large));
+  if (!diamondIds.every((id) => largeIds.has(id) && start.positions[id] === setup.positions[id])) return false;
+  const side = diamondConnectionColor(diamond.pattern, color);
+  const startEdges = centerEdgeFaces(start.positions, color), setupEdges = centerEdgeFaces(setup.positions, color);
+  const parkedFace = setupEdges.get(side);
+  const diamondFace = Math.floor(diamond.pattern.find(([slot]) => kindAt.get(slot) === 1)[0] / 9);
+  return parkedFace != null && parkedFace !== diamondFace && parkedFace !== startEdges.get(side) &&
+    centerEdgeFaces(end.positions, color).get(side) === parkedFace &&
+    largeTargetsExistingEdge(setupEdges, diamond.pattern, large.pattern, color);
 }
 export function movedColors(paint, move) {
   const next = new Uint8Array(72), permutation = permutations[move];
@@ -133,7 +148,7 @@ export function plannerTrace(scramble, path, color) {
   let current = positions, paint = colorsAt(current);
   for (let step = 0; step <= path.length; step++) {
     result.push({ paint, positions: current, formations: detectFormations(paint, current, bank) });
-    if (step < path.length) { const permutation = permutations[path[step]]; current = current.map((slot) => permutation[slot]); paint = colorsAt(current); }
+    if (step < path.length) { const permutation = turnPermutations[path[step]]; current = current.map((slot) => permutation[slot]); paint = colorsAt(current); }
   }
   return result;
 }

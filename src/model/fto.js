@@ -47,30 +47,38 @@ export const moves = FACES.flatMap((label) =>
     dir,
   })),
 );
-export const permutations = moves.map((m) =>
-  Uint8Array.from(applyMove(solved, m), (s) => slots.get(slotKey(s.vertices))),
-);
-export function parseScramble(text) {
+const movePermutation = (m) =>
+  Uint8Array.from(applyMove(solved, m), (s) => slots.get(slotKey(s.vertices)));
+export const permutations = moves.map(movePermutation);
+// Keep the search alphabet and its cached tables on the 16 outer turns.
+export const puzzleTurns = [...moves, ...moves.map((move) => ({
+  ...move, name: move.name.replace(/^([A-Z]+)/, '$1w'), layer: 'wide',
+}))];
+export const turnPermutations = [...permutations, ...puzzleTurns.slice(moves.length).map(movePermutation)];
+function parseTurns(text, allowWide) {
   if (!text.trim()) return [];
+  const notation = /^(BR|BL|U|R|F|L|B|D)(w)?('|2)?$/i;
   return text
     .trim()
     .replaceAll("’", "'")
+    .replaceAll("′", "'")
     .split(/\s+/)
     .map((token) => {
-      const match = /^(BR|BL|U|R|F|L|B|D)('|2)?$/i.exec(token);
-      if (!match)
+      const match = notation.exec(token);
+      if (!match || (match[2] && !allowWide))
         throw new Error(
-          `Unknown move “${token}”. Use U, R, F, L, B, D, BR, BL, with ' or 2.`,
+          `Unknown move “${token}”. Use U, R, F, L, B, D, BR, BL${allowWide ? ', wide turns like Rw' : ''}, with ' or 2.`,
         );
-      return moves.findIndex(
-        (m) => m.name === match[1].toUpperCase() + (match[2] ? "'" : ""),
-      );
+      const name = match[1].toUpperCase() + (match[2] ? "w" : "") + (match[3] ? "'" : "");
+      return puzzleTurns.findIndex((m) => m.name === name);
     });
 }
+export const parseScramble = (text) => parseTurns(text, false);
+export const parseTurnSequence = (text) => parseTurns(text, true);
 export function stickerPositions(algorithm) {
   let positions = Uint8Array.from({ length: 72 }, (_, i) => i);
   for (const m of algorithm)
-    positions = positions.map((p) => permutations[m][p]);
+    positions = positions.map((p) => turnPermutations[m][p]);
   return positions;
 }
 export function colorsAt(positions) {

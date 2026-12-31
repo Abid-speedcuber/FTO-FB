@@ -1266,3 +1266,6 @@ select:disabled {
 .planner-branch-more { margin: 4px 10px; }
 .planner-branch-steps { display: grid; gap: 6px; margin-bottom: 8px; }
 .planner-branch-finished { color: var(--secondary); }
+
+.planner-free-hold { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; }
+.planner-hold-marker { color: var(--secondary); font-size: .85em; white-space: nowrap; }

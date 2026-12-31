@@ -1,6 +1,8 @@
 import { colorsAt, goalsFor, solutionMask, stickerPositions } from './fto.js';
 import { goalCategory } from './goal-filters.js';
 import { formationName, matchesPattern, plannerTrace, preservesTriples } from './planner-formations.js';
+import { smallTrapOptions } from './planner-small-trap.js';
+import { recommendHold } from './planner-hold.js';
 import { solve } from './search.js';
 
 const contains = (positions, pattern, required) => {
@@ -14,13 +16,16 @@ const stageNames = {
   fb: 'Complete the first block',
 };
 
-async function findSteps(getTables, color, scramble, mode, accept, { limit = 5, minDepth = 0, depth = 8, extended = false } = {}) {
+async function findSteps(getTables, color, scramble, mode, accept, {
+  limit = 5, minDepth = 0, depth = 8, extended = false, initialLastFace = -1,
+} = {}) {
   const tables = await getTables(color, mode);
   const found = new Map();
   try {
     solve(tables, scramble, {
       maxDepth: depth,
       minDepth,
+      initialLastFace,
       maxNodes: extended ? 1800000 : 500000,
       timeLimitMs: extended ? 2000 : 550,
       acceptTargets: (path, targets) => {
@@ -96,6 +101,26 @@ export async function planContinuation({ scramble, node, getTables, level = 1, e
       contains(end, goal.first, fixed) && plannerTrace(current, path, color).every((state) =>
         original.every((part) => state.formations.some((f) => f.identity === part.identity))),
     { ...options, depth: Math.min(maxStepDepth ?? Infinity, extended ? 9 : 6) });
+    const budget = Math.min(maxStepDepth ?? Infinity, (steps[0]?.moves.length ?? 6) + 1);
+    for (const recipe of smallTrapOptions(paint, color, budget)) {
+      if (prefix.length && (prefix.at(-1) >> 1) === (recipe.moves[0] >> 1)) continue;
+      const base = [...current, ...recipe.moves];
+      const trace = plannerTrace(current, recipe.moves, color);
+      if (!trace.every((state) => original.every((part) => state.formations.some((f) => f.identity === part.identity)))) continue;
+      const small = trace.at(-1).formations.find((f) => f.key === recipe.goal.key);
+      if (!small) continue;
+      const smallIds = solutionMask(trace.at(-1).positions, { first: small.pattern });
+      if ([...smallIds].some((id) => fixed.has(id))) continue;
+      const [join] = await findSteps(getTables, color, base, mode, (end, goal, path) =>
+        contains(end, goal.first, fixed) && contains(end, goal.firstCenter, smallIds) &&
+        plannerTrace(base, path, color).every((state) =>
+          [small, ...original].every((part) => state.formations.some((f) => f.identity === part.identity))),
+      { ...options, limit: 1, depth: budget - recipe.moves.length, initialLastFace: recipe.moves.at(-1) >> 1 });
+      if (!join) continue;
+      const breakdown = [{ moves: recipe.moves, label: `Make the small trap with ${recipe.label}` }];
+      if (join.moves.length) breakdown.push({ moves: join.moves, label: 'Insert the small trap' });
+      steps.push({ moves: [...recipe.moves, ...join.moves], target: join.target, breakdown, smallPattern: recipe.label });
+    }
   } else if (finalMode === 'fc' || finalMode === 'pseudo-fc+1') {
     mode = 'fc+1';
     const pseudo = finalMode === 'pseudo-fc+1' ? goalCategory(target, color, finalMode) : null;
@@ -164,8 +189,8 @@ export async function planContinuation({ scramble, node, getTables, level = 1, e
       }
       continue;
     }
-    let breakdown;
-    if (mode === 'pseudo-fc+1') {
+    let breakdown = step.breakdown;
+    if (mode === 'pseudo-fc+1' && !breakdown) {
       const trace = plannerTrace(current, step.moves, color);
       const small = trace.at(-1).formations.find((f) => f.kind === 'small' && f.pattern.every(([slot, value]) =>
         step.target.firstCenter.some(([s, c]) => s === slot && c === value)) &&
@@ -182,12 +207,24 @@ export async function planContinuation({ scramble, node, getTables, level = 1, e
       }
     }
     branches.push({ segment: step.moves, moves: [...prefix, ...step.moves], color, finalMode: nextMode,
-      target: nextTarget, label, breakdown });
+      target: nextTarget, label, breakdown, smallPattern: step.smallPattern });
   }
   const unique = new Map();
   for (const branch of branches) {
     const key = branch.segment.join('.');
-    if (!unique.has(key)) unique.set(key, branch);
+    if (!unique.has(key) || branch.smallPattern && !unique.get(key).smallPattern) unique.set(key, branch);
+  }
+  if (isArrow && branches.some((branch) => branch.smallPattern)) {
+    const cost = (branch) => {
+      const steps = (branch.breakdown ?? []).map((part, index, parts) => {
+        const from = parts.slice(0, index).reduce((n, step) => n + step.moves.length, 0);
+        return { from, to: from + part.moves.length, description: part.label };
+      });
+      return branch.segment.length + recommendHold({ moves: branch.segment, target: branch.target, color,
+        steps, trapReady: 0 }).cost - (branch.smallPattern ? 1.1 : 0);
+    };
+    return [...unique.values()].map((branch) => ({ ...branch, smallTrapCost: cost(branch) }))
+      .sort((a, b) => a.smallTrapCost - b.smallTrapCost);
   }
   return [...unique.values()].sort((a, b) => a.segment.length - b.segment.length);
 }

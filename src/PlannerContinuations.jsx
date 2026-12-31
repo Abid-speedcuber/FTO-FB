@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAlgorithm } from './view-notation.js';
+import { recommendHold, recommendedFrame } from './model/planner-hold.js';
 
 const checkpointKey = (node) => `${node.finalMode}:${node.moves.join('.')}`;
 
-export default function PlannerContinuations({ node, scramble, frame, level, onSelect, previewSecond = false }) {
+export default function PlannerContinuations({ node, scramble, frame, level, onSelect, freeHold, openingHold, previewSecond = false }) {
   const [open, setOpen] = useState(false);
   const [trail, setTrail] = useState([]);
   const [results, setResults] = useState({});
@@ -13,7 +14,28 @@ export default function PlannerContinuations({ node, scramble, frame, level, onS
   const checkpoint = trail.at(-1) ?? node;
   const key = checkpointKey(checkpoint);
   const result = results[key];
-  const branches = result?.branches ?? checkpoint.children;
+  const rawBranches = result?.branches ?? checkpoint.children;
+  const branches = useMemo(() => rawBranches?.map((branch) => {
+    let to = 0;
+    const steps = (branch.breakdown ?? []).map((step) => {
+      const from = to;
+      to += step.moves.length;
+      return { from, to, description: step.label };
+    });
+    const grip = recommendHold({ ...branch, moves: branch.segment, steps, trapReady: 0 });
+    return { ...branch, hold: grip && { ...grip, offset: branch.moves.length - branch.segment.length,
+      prefix: checkpoint.hold ?? openingHold } };
+  }), [rawBranches, checkpoint.hold, openingHold]);
+  function notation(branch, moves, offset = 0, markers = true) {
+    if (freeHold || !branch.hold) return formatAlgorithm(moves, frame);
+    const grip = { ...branch.hold, offset: 0 };
+    const start = markers ? (offset === 0 ? grip.start : grip.regrip?.at === offset ? grip.regrip.hold : '') : '';
+    const cut = grip.regrip ? grip.regrip.at - offset : -1;
+    return [start, cut > 0 && cut < moves.length ? [
+      formatAlgorithm(moves.slice(0, cut), recommendedFrame(grip, offset)), grip.regrip.hold,
+      formatAlgorithm(moves.slice(cut), recommendedFrame(grip, offset + cut)),
+    ].join(' ') : formatAlgorithm(moves, recommendedFrame(grip, offset))].filter(Boolean).join(' ');
+  }
 
   function load(checkpoint, extended = false) {
     const key = checkpointKey(checkpoint);
@@ -78,12 +100,13 @@ export default function PlannerContinuations({ node, scramble, frame, level, onS
               setSelected(id);
               onSelect(branch);
             }}>
-              <span>{branch.label}<code>{formatAlgorithm(branch.segment, frame)}</code></span>
+              <span>{branch.label}<code>{notation(branch, branch.segment)}{!freeHold && branch.hold?.finish && ` → ${branch.hold.finish}`}</code></span>
               <small>{branch.segment.length} {branch.segment.length === 1 ? 'move' : 'moves'}</small>
             </button>
             {id === selected && <div className="planner-branch-detail">
               {branch.breakdown && <ol className="planner-branch-steps">
-                {branch.breakdown.map((step, index) => <li key={index}><span>{step.label}</span><code>{formatAlgorithm(step.moves, frame)}</code></li>)}
+                {branch.breakdown.map((step, index) => <li key={index}><span>{step.label}</span><code>{notation(branch, step.moves,
+                  branch.breakdown.slice(0, index).reduce((sum, part) => sum + part.moves.length, 0))}</code></li>)}
               </ol>}
               {branch.preview && branch.children?.[0] && <p>
                 {branch.children[0].label} <code>{formatAlgorithm(branch.children[0].segment, frame)}</code>

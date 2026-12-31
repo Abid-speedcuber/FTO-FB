@@ -143,10 +143,14 @@ test('all one-move diamonds are considered and carried to an existing edge face'
   for (const plan of plans) {
     const proof = plan.construction, diamond = proof.stages.find((s) => s.kind === 'diamond'),
       large = proof.stages.find((s) => s.kind === 'large');
-    assert.equal(diamond.from, 0); assert.equal(diamond.to, 1, 'make an available one-move diamond before any preparation');
-    assert.equal(large.policy.edgeColor, diamondConnectionColor(large.anchor, 0));
-    const faces = centerEdgeFaces(stickerPositions([...source, ...plan.moves.slice(0, large.from)]), 0);
-    assert.equal(large.policy.edgeFace, faces.get(large.policy.edgeColor));
+    if (diamond) {
+      assert.equal(diamond.from, 0); assert.equal(diamond.to, 1, 'make an available one-move diamond before any preparation');
+      assert.equal(large.policy.edgeColor, diamondConnectionColor(large.anchor, 0));
+      const faces = centerEdgeFaces(stickerPositions([...source, ...plan.moves.slice(0, large.from)]), 0);
+      assert.equal(large.policy.edgeFace, faces.get(large.policy.edgeColor));
+    } else {
+      assert.equal(proof.stages[0].kind, 'diagonal-large');
+    }
     assert.equal(analyzePrimitiveCenter(source, plan.moves, 0, plan.target, proof).allowed, true);
     assert.ok(matchesPattern(colorsAt(stickerPositions([...source, ...plan.moves])), plan.target.first));
   }

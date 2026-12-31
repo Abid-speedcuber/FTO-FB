@@ -14,7 +14,11 @@ export function moveNamesForFrame(frame = DEFAULT_CIF_FRAME) {
 }
 export function formatAlgorithm(algorithm, frame = DEFAULT_CIF_FRAME) {
   const names = moveNamesForFrame(frame);
-  return algorithm.map((move) => names[move]).join(" ");
+  return algorithm.map((move) => turnName(move, names)).join(" ");
+}
+
+export function turnName(move, names) {
+  return move < moves.length ? names[move] : names[move - moves.length].replace(/^([A-Z]+)/, "$1w");
 }
 
 // Hold markers use the original CIF face names, matching scramble notation.

@@ -1,6 +1,8 @@
 import { colorsAt, stickerPositions, permutations } from './fto.js';
-import { plannerBank, detectFormations, matchesPattern, formationName, plannerTrace, centerEdgeFaces, largeTargetsExistingEdge } from './planner-formations.js';
+import { plannerBank, detectFormations, matchesPattern, formationName, plannerTrace, centerEdgeFaces, largeTargetsExistingEdge, diamondConnectionColor, edgeFirstMeetingFace } from './planner-formations.js';
 import { conjoinedDiamonds, crescentFinishes, crescentSetupAllowed } from './planner-crescent.js';
+import { diagonalLargeOptions } from './planner-diagonal.js';
+import { smallTrapOptions } from './planner-small-trap.js';
 
 const ids = (f) => f.identity.split(':')[1].split(',').map(Number);
 const contains = (a, b) => ids(b).every((id) => ids(a).includes(id));
@@ -40,7 +42,9 @@ const shortest = (options, limit = 8) => {
   return options.filter((o) => o.state.moves.length === minimum).slice(0, limit);
 };
 
-function trapOptions(start, bank, kind, keep, maximum, reserved = null, totalBudget = maximum, edgeDestination = false) {
+function trapOptions(start, bank, kind, keep, maximum, reserved = null, {
+  totalBudget = maximum, edgeDestination = false, keepAlternatives = false,
+} = {}) {
   const disjoint = (f) => keep.every((k) => k.identity === reserved?.identity || separate(f, k)),
     built = start.formations.filter((f) => f.kind === kind && disjoint(f) && (!reserved || contains(f, reserved)));
   if (built.length) return built.slice(0, 4).map((formation) => ({ state: start, formation, steps: [] }));
@@ -62,7 +66,81 @@ function trapOptions(start, bank, kind, keep, maximum, reserved = null, totalBud
       steps: [...step(start.moves.length, diamond.state.moves.length, `Form the ${formationName(diamond.value)}.`),
         ...step(diamond.state.moves.length, state.moves.length, `Add the remaining ${kind === 'large' ? 'edge' : 'triangle'} to the ${formationName(diamond.value)} to make the ${formationName(value)}.`)] });
   }
-  return shortest(options);
+  return keepAlternatives ? options : shortest(options);
+}
+
+function meetingFaceTraps(initial, bank) {
+  const diamonds = initial.formations.filter((f) => f.kind === 'diamond');
+  if (!diamonds.length) return [];
+  const edgeFaces = centerEdgeFaces(initial.positions, bank.color);
+  const pairs = diamonds.map((diamond) => ({
+    diamond, pieces: ids(diamond), side: diamondConnectionColor(diamond.pattern, bank.color),
+  }));
+  const options = [];
+  const offset = initial.moves.length;
+  for (let first = 0; first < 16; first++) {
+    const setup = turn(initial, first, bank);
+    const parked = centerEdgeFaces(setup.positions, bank.color);
+    const waiting = pairs.filter(({ side, pieces }) => parked.get(side) !== edgeFaces.get(side) &&
+      pieces.every((id) => initial.positions[id] === setup.positions[id])).map(({ diamond }) => diamond);
+    if (!waiting.length) continue;
+    for (let second = 0; second < 16; second++) {
+      if ((first >> 1) === (second >> 1)) continue;
+      const state = turn(setup, second, bank);
+      for (const formation of state.formations.filter((f) => f.kind === 'large' && !has(setup, f))) {
+        const diamond = waiting.find((d) => edgeFirstMeetingFace(initial, setup, state, d, formation, bank.color));
+        if (!diamond) continue;
+        const staged = step(offset, offset + 1, 'Park the loose edge on a face the diamond can reach.');
+        const entry = { state, formation, diamond, diamondEnd: offset, meetingFace: true,
+          steps: [...staged, ...step(offset + 1, offset + 2, `Insert the ${formationName(diamond)} to make the ${formationName(formation)}.`)] };
+        options.push(entry);
+        if (offset) continue;
+        for (const triple of setup.formations.filter((f) => f.kind === 'triple' && !has(initial, f) && separate(f, formation))) {
+          const park = step(0, 1, `Park the loose edge and form the ${formationName(triple)}.`);
+          const insert = `Insert the ${formationName(diamond)} while keeping the triple intact.`;
+          if (has(state, triple)) {
+            options.push({ ...entry, anchor: triple, setupTriple: true, steps: [...park, ...step(1, 2, insert)] });
+            continue;
+          }
+          for (let move = 0; move < 16; move++) {
+            if ((move >> 1) === (first >> 1) || (move >> 1) === (second >> 1)) continue;
+            const perm = permutations[move];
+            if (ids(formation).some((id) => perm[setup.positions[id]] !== setup.positions[id])) continue;
+            if (!ids(triple).some((id) => perm[setup.positions[id]] !== setup.positions[id])) continue;
+            const clear = turn(setup, move, bank);
+            if (!has(clear, triple)) continue;
+            const inserted = turn(clear, second, bank);
+            if (!has(inserted, triple) || !has(inserted, formation)) continue;
+            options.push({ ...entry, state: inserted, anchor: triple, setupTriple: true,
+              meetingSetup: { gap: 1, move }, steps: [
+                ...park, ...step(1, 2, `Move the ${formationName(triple)} clear of the insertion.`), ...step(2, 3, insert),
+              ] });
+          }
+        }
+      }
+    }
+  }
+  return options;
+}
+
+function diagonals(start, bank, keep) {
+  const options = [];
+  for (const diag of diagonalLargeOptions(start.paint, bank)) {
+    if (start.moves.length && (start.moves.at(-1) >> 1) === (diag.moves[0] >> 1)) continue;
+    let state = start;
+    for (const move of diag.moves) {
+      state = turn(state, move, bank);
+      if (!keep.every((f) => has(state, f))) break;
+    }
+    if (state.moves.length !== start.moves.length + diag.moves.length || !keep.every((f) => has(state, f))) continue;
+    const formation = state.formations.find((f) => f.key === diag.goal.key);
+    if (!formation || keep.some((f) => !separate(f, formation))) continue;
+    const begin = start.moves.length, triggerFrom = begin + Number(diag.setup != null);
+    options.push({ state, formation, diag: { kind: diag.kind, from: begin },
+      steps: [...step(begin, triggerFrom, `Adjust the face to set up ${diag.kind}.`),
+        ...step(triggerFrom, state.moves.length, `Use the ${diag.kind} trigger to make the ${formationName(formation)}.`)] });
+  }
+  return options;
 }
 
 // A setup must leave every physical piece of the planned trap completely
@@ -127,13 +205,33 @@ function insertionSteps(primary, insertion) {
 
 export function obviousConstructions(scramble, color, profile, emit) {
   const bank = plannerBank(color), initial = stateAt(scramble, bank), maximum = Math.min(3, profile.maxSegment, profile.maxTrapMoves),
-    primary = trapOptions(initial, bank, 'large', [], maximum, null, maximum, profile.level === 1), contexts = primary.map((p) => ({ ...p }));
+    primary = trapOptions(initial, bank, 'large', [], maximum, null, { edgeDestination: profile.level === 1 }),
+    contexts = primary.map((p) => ({ ...p }));
+  const meeting = meetingFaceTraps(initial, bank);
+  contexts.push(...meeting, ...diagonals(initial, bank, []));
   if (profile.level > 1 && !initial.formations.some((f) => f.kind === 'large'))
     for (const p of trapOptions(initial, bank, 'small', [], maximum)) contexts.push(p);
   // Keeping an existing full triple is an explicit plan, rather than picking
   // a peculiar trap route because a hidden search knows its future triple.
-  for (const anchor of initial.formations.filter((f) => ['triple', 'small'].includes(f.kind)))
-    for (const p of trapOptions(initial, bank, 'large', [anchor], maximum)) contexts.push({ ...p, anchor });
+  for (const anchor of initial.formations.filter((f) => ['triple', 'small'].includes(f.kind))) {
+    for (const p of [...trapOptions(initial, bank, 'large', [anchor], maximum), ...diagonals(initial, bank, [anchor])])
+      contexts.push({ ...p, anchor });
+  }
+  for (let move = 0; move < 16; move++) {
+    const state = turn(initial, move, bank);
+    const triples = state.formations.filter((f) => f.kind === 'triple' && !has(initial, f));
+    if (!triples.length) continue;
+    const meetings = meetingFaceTraps(state, bank);
+    for (const triple of triples) {
+      const intactMeetings = meetings.filter((p) => separate(p.formation, triple) &&
+        plannerTrace(scramble, p.state.moves, color).slice(1).every((s) => has(s, triple)));
+      for (const p of [...trapOptions(state, bank, 'large', [triple], maximum, null, { edgeDestination: profile.level === 1 }),
+        ...intactMeetings, ...diagonals(state, bank, [triple])]) {
+        contexts.push({ ...p, anchor: triple, tripleFirstEnd: 1, oneMoveTriple: true,
+          steps: [...step(0, 1, `Form the ${formationName(triple)}.`), ...p.steps] });
+      }
+    }
+  }
   if (profile.buildTriple) for (const half of initial.formations.filter((f) => f.kind === 'half-triple')) {
     const triples = nearest(initial, bank, (state) => state.formations.filter((f) =>
       f.kind === 'triple' && contains(f, half)), [half], maximum, 2);
@@ -149,23 +247,35 @@ export function obviousConstructions(scramble, color, profile, emit) {
     for (const p of trapOptions(initial, bank, 'large', [diamond], maximum))
       contexts.push({ ...p, deferred: diamond });
 
-  const emitJoined = (p, secondary, mode, gate, stages) => {
+  const emitJoined = (p, secondary, mode, gate, stages, maxLength = Infinity) => {
+    const primitiveArrow = mode === 'pseudo-arrow' && ['existing-triple', 'one-move-triple'].includes(gate);
     const keep = [p.formation, secondary.formation], joins = nearest(secondary.state, bank,
       (state) => {
         const parts = keep.map((part) => state.formations.find((f) => f.identity === part.identity));
         return bank.starts.filter((s) => s.mode === mode && matchesPattern(state.paint, s.target.first) &&
           parts.every((part) => part?.pattern.every(([slot, color]) =>
             s.target.first.some(([targetSlot, targetColor]) => targetSlot === slot && targetColor === color))));
-      }, keep, maximum, 2);
+      }, keep, primitiveArrow ? 4 : maximum, 2);
+    let shortest = Infinity;
     for (const { state, value } of joins) {
+      if (state.moves.length > maxLength) continue;
+      shortest = Math.min(shortest, state.moves.length);
       const smallFirst = p.formation.kind === 'small';
-      const steps = [...p.steps, ...stages, ...step(secondary.state.moves.length, state.moves.length,
-        `Join the ${formationName(p.formation)} and ${formationName(secondary.formation)} into the ${mode === 'fc' ? 'first center' : 'arrow block'}.`)];
+      const joinFrom = secondary.state.moves.length;
+      const joinLabel = `Join the ${formationName(p.formation)} and ${formationName(secondary.formation)} into the ${mode === 'fc' ? 'first center' : 'arrow block'}.`;
+      const joinSteps = primitiveArrow && state.moves.length - joinFrom > profile.maxSegment
+        ? state.moves.slice(joinFrom).map((_, index, turns) => ({ from: joinFrom + index, to: joinFrom + index + 1,
+          description: index === turns.length - 1 ? joinLabel : 'Align the large trap and triple while keeping both intact.' }))
+        : step(joinFrom, state.moves.length, joinLabel);
+      const steps = [...p.steps, ...stages, ...joinSteps];
       emit({ ...value, color, moves: state.moves, source: 'obvious-construction', construction: {
         kind: 'obvious', baseline: p.baseline ?? p.state.moves,
         primaryKind: p.formation.kind, primaryEnd: p.state.moves.length, secondaryIdentity: secondary.formation.identity,
         diamondIdentity: p.diamond?.identity, diamondEnd: p.diamondEnd ?? 0,
         tripleFirstEnd: p.tripleFirstEnd, halfTripleIdentity: p.halfTripleIdentity,
+        meetingSetup: p.meetingSetup,
+        diag: p.diag,
+        smallPattern: secondary.smallPattern,
         preservedFormation: p.anchor?.identity ?? p.deferred?.identity ?? null,
         largeIdentity: smallFirst ? secondary.formation.identity : p.formation.identity,
         largeEnd: smallFirst ? secondary.state.moves.length : p.state.moves.length,
@@ -174,6 +284,7 @@ export function obviousConstructions(scramble, color, profile, emit) {
         deferredDiamond: p.deferred?.identity ?? null, insertion: p.insertion ?? null, steps,
       } });
     }
+    return shortest;
   };
   for (const p of contexts) {
     if (p.anchor?.kind === 'small') {
@@ -182,15 +293,21 @@ export function obviousConstructions(scramble, color, profile, emit) {
     }
     if (!p.anchor) {
       const otherKind = p.formation.kind === 'large' ? 'small' : 'large',
+        existingLarge = otherKind === 'small' && !p.state.moves.length,
+        // A one-turn diamond can lead into a separate two-turn small trap.
+        // Compare the resulting joins before choosing between those traps.
+        otherTraps = (state, keep, reserved) => trapOptions(state, bank, otherKind, keep, maximum, reserved,
+          { totalBudget: maximum + Number(existingLarge), keepAlternatives: existingLarge }),
         baselineOthers = trapOptions(p.state, bank, otherKind, [p.formation], maximum),
         baselineCost = Math.min(...baselineOthers.map((other) => other.state.moves.length - p.state.moves.length));
-      const variants = [p, ...(!p.deferred ? forwardInsertions(scramble, p.state.moves, p.formation.identity, color).slice(0, 8)
+      const variants = [p, ...(!p.deferred && !p.meetingFace && !p.diag ? forwardInsertions(scramble, p.state.moves, p.formation.identity, color).slice(0, 8)
         .map((insertion) => ({ ...p, state: insertion.state, formation: insertion.formation, baseline: p.state.moves,
           progress: insertion.diamond, insertion: { gap: insertion.gap, move: insertion.move, diamond: insertion.diamond.identity, formedAt: insertion.formedAt },
           steps: insertionSteps(p, insertion) })) : [])];
+      let ordinaryLength = Infinity;
       for (const variant of variants) {
         const reserved = variant.deferred ?? variant.progress, keep = [variant.formation, ...(reserved ? [reserved] : [])];
-        for (const other of trapOptions(variant.state, bank, otherKind, keep, maximum, reserved)) {
+        for (const other of otherTraps(variant.state, keep, reserved)) {
           const remainingCost = other.state.moves.length - variant.state.moves.length;
           if (variant.insertion && remainingCost >= baselineCost) continue;
           const improved = variant.insertion ? { ...variant, insertion: { ...variant.insertion,
@@ -200,7 +317,28 @@ export function obviousConstructions(scramble, color, profile, emit) {
           if (variant.deferred && other.state.moves.length === variant.state.moves.length) continue;
           const stages = other.steps.map((s, i) => variant.deferred && i === 0 ? { ...s,
             description: `Use the saved ${formationName(variant.deferred)} now: ${s.description}` } : s);
-          emitJoined(improved, other, 'fc', variant.deferred ? 'saved-diamond' : 'obvious-trap', stages);
+          const length = emitJoined(improved, other, 'fc', variant.deferred ? 'saved-diamond' : 'obvious-trap', stages);
+          ordinaryLength = Math.min(ordinaryLength, length);
+        }
+      }
+      if (otherKind === 'small' && !p.deferred) {
+        const from = p.state.moves.length;
+        const budget = Math.min(6, ordinaryLength - from + 1);
+        for (const recipe of smallTrapOptions(p.state.paint, color, budget)) {
+          if (from && (p.state.moves.at(-1) >> 1) === (recipe.moves[0] >> 1)) continue;
+          let state = p.state;
+          for (const move of recipe.moves) {
+            state = turn(state, move, bank);
+            if (!has(state, p.formation)) break;
+          }
+          if (!has(state, p.formation) || state.moves.length !== from + recipe.moves.length) continue;
+          const formation = state.formations.find((f) => f.key === recipe.goal.key && separate(f, p.formation));
+          if (!formation) continue;
+          const to = state.moves.length;
+          const setupEnd = from + recipe.setupCount;
+          emitJoined(p, { state, formation, smallPattern: { from, to, label: recipe.label } }, 'fc', 'pattern-small',
+            [...step(from, setupEnd, `Set up ${recipe.label}.`),
+              ...step(setupEnd, to, `Make the small trap with ${recipe.label}.`)], ordinaryLength + 1);
         }
       }
     }
@@ -212,7 +350,8 @@ export function obviousConstructions(scramble, color, profile, emit) {
       const triples = nearest(p.state, bank, (state) => state.formations.filter((f) =>
         f.kind === 'triple' && contains(f, anchor) && separate(f, p.formation)), [p.formation, anchor], maximum, 2);
       for (const { state, value } of triples) emitJoined(p, { state, formation: value }, 'pseudo-arrow',
-        anchor.kind === 'triple' && initial.formations.some((f) => f.identity === anchor.identity) ? 'existing-triple' : 'visible-half-triple',
+        p.oneMoveTriple ? 'one-move-triple' : p.setupTriple ? 'setup-triple' :
+          anchor.kind === 'triple' && initial.formations.some((f) => f.identity === anchor.identity) ? 'existing-triple' : 'visible-half-triple',
         step(p.state.moves.length, state.moves.length, `Complete the visible ${formationName(anchor)} while preserving the ${formationName(p.formation)}.`));
     }
   }

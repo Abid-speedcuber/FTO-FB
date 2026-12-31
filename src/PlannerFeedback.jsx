@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useAccount } from './account.js';
 import { useSession } from './use-session.js';
 import { readSession, writeSession } from './session.js';
-import { parseScramble } from './model/fto.js';
+import { parseScramble, parseTurnSequence } from './model/fto.js';
 import { formatAlgorithm } from './view-notation.js';
 import { PLANNER_VERSION } from './model/planner-analysis.js';
 
@@ -19,7 +19,7 @@ export default function PlannerFeedback({ active, plan, onClose }) {
     event.preventDefault(); if (!profile) { account?.openAccount(); return; }
     setBusy(true); setError('');
     try {
-      parseScramble(scramble); if (suggestion.trim()) parseScramble(suggestion);
+      parseScramble(scramble); if (suggestion.trim()) parseTurnSequence(suggestion);
       if (description.trim().length < 5) throw new Error('Add a description.');
       const context = { version: PLANNER_VERSION, searched: active, suggestion,
         plan: plan ? { moves: plan.moves, startMoves: plan.startMoves, color: plan.color, mode: plan.finalMode,
